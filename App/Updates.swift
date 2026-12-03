@@ -56,10 +56,14 @@ import TVCore
         }
         return L10n.text("New build (%@) in TestFlight", String(live))
     }
-    /// Where Get the Update goes: the release's download, or the TestFlight app, which installs the new build.
+    /// Where Get the Update goes: the release's download, or this app's page in the TestFlight app, which installs the new
+    /// build. Not the feed's public join link (#3950): that is the original app's, so Yingxia Beta and Pro testers landed
+    /// on another app's page, which turned them away once its group was full.
     func link(for release: ReleaseFeed.Release) -> URL? {
-        Self.channel == .testFlight ? feed.testflight?[ReleaseFeed.platform]?.link : release.link()
+        Self.channel == .testFlight ? TestFlightApp.link(bundleID: Bundle.main.bundleIdentifier) : release.link()
     }
+    /// The feed's public join link, opened only when the TestFlight app isn't there to take `link(for:)`.
+    var testFlightJoinLink: URL? { Self.channel == .testFlight ? feed.testflight?[ReleaseFeed.platform]?.link : nil }
     var sheet: Sheet?
     /// Result of a check someone asked for.
     var message: String?
@@ -197,6 +201,10 @@ struct ReleaseNotesView: View {
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
     #endif
+    #if os(macOS)
+    /// The feature rows' height, for the list's frame.
+    @State private var gridHeight: CGFloat?
+    #endif
 
     private var releases: [ReleaseFeed.Release] {
         switch sheet { case .available(let value), .whatsNew(let value): value }
@@ -309,7 +317,12 @@ struct ReleaseNotesView: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(feature.title.text()).font(.system(size: Size.cardTitle, weight: .semibold)).lineLimit(1)
                 Text(feature.detail.text()).font(.system(size: Size.cardDetail)).foregroundStyle(.white.opacity(0.62))
-                    .lineLimit(3).fixedSize(horizontal: false, vertical: true)
+                    #if os(tvOS)
+                    .lineLimit(3)
+                    #endif
+                    // The Mac shows the whole description: cut at three lines it ended mid-sentence, and the
+                    // rows open nothing that would show the rest (#3305). The list scrolls when it is long.
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
         }
@@ -336,9 +349,11 @@ struct ReleaseNotesView: View {
         #if os(tvOS)
         ScrollView { rows.padding(.vertical, 20) }.scrollIndicators(.hidden).scrollClipDisabled()
         #else
-        // A sheet sizes to its content, so a long list gets a fixed window (about four rows) and scrolls.
-        let height = min(CGFloat((features.count + 1) / 2) * 96, 400)
-        ScrollView { rows }.scrollIndicators(.automatic).frame(height: height)
+        // A sheet sizes to its content: the rows' own height, up to about four rows, past which the list scrolls.
+        // Measured, since whole descriptions make rows of different heights (#3305).
+        ScrollView { rows.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { gridHeight = $0 } }
+            .scrollIndicators(.automatic)
+            .frame(height: min(gridHeight ?? CGFloat((features.count + 1) / 2) * 96, 420))
         #endif
     }
     #endif
@@ -368,7 +383,15 @@ struct ReleaseNotesView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(feature.title.text()).font(.system(size: Size.cardTitle, weight: .semibold)).lineLimit(1)
                         Text(feature.detail.text()).font(.system(size: Size.cardDetail)).foregroundStyle(.white.opacity(0.6))
+                            #if os(tvOS)
+                            // A TV shelf keeps its cards one height, so the caption still caps at three lines.
                             .lineLimit(3, reservesSpace: true)
+                            #else
+                            // iPad shows the shelf too (regular size class), but the cap cut every description
+                            // off mid-sentence at exactly three lines (#2502). Show the whole text, as the
+                            // phone's feature list already does.
+                            .fixedSize(horizontal: false, vertical: true)
+                            #endif
                     }
                     .accessibilityElement(children: .combine)
                 }
@@ -423,7 +446,13 @@ struct ReleaseNotesView: View {
     private func linkActions(_ primary: URL?) -> some View {
         let layout = Self.stackedButtons ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 12))
         return layout {
-            Button { if let primary { openURL(primary) }; dismiss() } label: {
+            Button {
+                if let primary {
+                    let fallback = updates.testFlightJoinLink
+                    openURL(primary) { accepted in if !accepted, let fallback { openURL(fallback) } }
+                }
+                dismiss()
+            } label: {
                 Label(L10n.text(primary == nil ? "Continue" : testFlight ? "Open TestFlight" : "Get the Update"), systemImage: primary == nil ? "play.fill" : "arrow.down.circle.fill")
                     .frame(maxWidth: Self.stackedButtons ? .infinity : nil)
             }

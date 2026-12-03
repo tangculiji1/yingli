@@ -181,6 +181,8 @@ Scripts/verify.sh
 
 The localization check verifies translation coverage, format arguments, and static Swift key references. `Scripts/verify.sh` runs the Swift tests, native JNI bridge tests, Java host tests, and unsigned macOS, iOS device-SDK, and tvOS device-SDK builds. The native bridge tests (`Scripts/test-apple-runtime-bridge.sh`) use the installed JDK and controlled Java responses to exercise malformed Unicode, exceptions, and concurrent requests through the production bridge. Successful builds do not establish plugin compatibility or device playback support.
 
+`Scripts/test-playback-history.sh macOS` runs the production player's history regression tests in an isolated app. Use `iOS <simulator UUID>` for either an iPhone or iPad, or `tvOS <simulator UUID>` for Apple TV. It needs XcodeGen and ffmpeg, generates a local movie, and checks that a paused player cannot undo imported history on its timer or on close, while deliberate rewinds, resumed playback and episode changes still save. The Mac host uses its own sandbox; the tests use temporary history files and no iCloud account. `CloudSyncTests` separately exercises delayed uploads, legacy timestamps and deletions with two simulated devices.
+
 `Scripts/test-tv-ui.sh <tvOS simulator UUID>` drives the Siri Remote in a separate tvOS bundle (no JAR runtime, isolated data) against `Scripts/qa-server.py`: `TVNavigationUITests` opens a video page whose details never arrive (`-qaPage open-detail:qa-stall:1`) and checks that Back returns to the previous page instead of leaving the app. Focus starts in the tab sidebar, so the test moves right into the page.
 
 The command-line probe supports controlled static DEX execution and live-playlist inspection:
@@ -347,7 +349,13 @@ Music searches four catalogs (QQ Music, NetEase Cloud Music, Migu and Kuwo) and 
 - **Player.** Albums and playlists, a queue with shuffle, repeat, Play Next and Add to Up Next, synced lyrics with translation, Recently Played and Continue Playing. Unplayable songs are skipped while a queue plays. iPhone and iPad publish Now Playing for the Lock Screen and Control Center (`MusicRemoteControl`). The Mac has a floating bar on every page and a full-window Now Playing; Apple TV has a full-screen player and a now-playing card atop the sidebar (tvOS 27; a sidebar item before that).
 - **QQ keyword search** uses the mobile method (`DoSearchForQQMusicMobile`), which still returns code 2001 at times; the other catalogs then carry the results.
 
-Tests: `MusicTests`, `MusicLibraryTests` and `MusicMiguKuwoTests` run offline. `TVBOX_MUSIC_LIVE=1 swift test --filter MusicLiveTests` resolves real sample songs and prints what each one got; run it by hand, not in CI. Debug launch arguments: `-qaSection music -qaQuery <text>`, plus `-qaMusicKind albums`, `-qaMusicOpen 1`, `-qaMusicPlay 1`, `-qaMusicLyrics 1`, `-qaNowPlaying artwork|lyrics|queue`, and `-musicVolume 0` to keep test runs silent.
+Tests: `MusicTests`, `MusicLibraryTests` and `MusicMiguKuwoTests` run offline. `TVBOX_MUSIC_LIVE=1 swift test --filter MusicLiveTests` resolves real sample songs and prints what each one got; run it by hand, not in CI. Debug launch arguments: `-qaSection music -qaQuery <text>`, plus `-qaMusicKind albums`, `-qaMusicOpen 1`, `-qaMusicPlay 1`, `-qaMusicLyrics 1`, `-qaNowPlaying artwork|lyrics|queue`, `-qaMusicNearEnd <s>` (jumps to s seconds before each song's end, to reach Repeat and the next song quickly), and `-musicVolume 0` to keep test runs silent.
+
+### Trakt
+
+Settings › Trakt (`App/TraktAccountView.swift`, `Sources/TVCore/Trakt*.swift`) signs in with Trakt's device code and, while signed in, sends `/scrobble/start`, `/pause` and `/stop` for videos that matched TMDB, never while Incognito is on. Register the app at <https://developer.trakt.tv/apps> and request Production access for device-code sign-in. Build with its `TRAKT_CLIENT_ID` (empty by default, which hides the row). `Scripts/testflight-upload.sh` and `Scripts/package-mac-release.sh` read it from the environment or from a `TRAKT_CLIENT_ID=...` line in `~/.config/yingxia/trakt.env`.
+
+QA (Debug builds, with any non-empty Client ID): `-qaTrakt http://127.0.0.1:<port>` points at a local server (`Scripts/qa-trakt-server.py`; `POST /qa/approve` approves the code), `-qaSection settings -qaPage trakt` opens the page, `-qaTraktSignIn 1` opens the sign-in sheet, `-qaTraktSignOut <seconds>` signs out, and `-qaTraktItem movie:<tmdb id>` (or `episode:<show>:<season>:<number>`) stands in for a TMDB match, so `-qaPlayURL` can scrobble. Unsigned simulator builds have no Keychain, so build them with `CODE_SIGN_IDENTITY=-`.
 
 ### Software update and What's New
 

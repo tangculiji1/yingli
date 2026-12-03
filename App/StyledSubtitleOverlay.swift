@@ -79,23 +79,61 @@ import UIKit
 struct StyledSubtitleCanvas: View {
     let styled: StyledSubtitles
     let picture: CGRect
+    let visible: CGRect
+    let style: SubtitleStyle
     /// The picture's own size in pixels (`presentationSize`).
     let video: CGSize
+    /// A secondary subtitle uses the other reading band even when an ASS script authors its own position.
+    var anchorsToStyle = false
     @Environment(\.displayScale) private var scale
 
     var body: some View {
-        StyledSubtitleLayer(frame: styled.frame)
-            .frame(width: picture.width, height: picture.height)
-            .position(x: picture.midX, y: picture.midY)
-            .onAppear { resize() }
-            .onChange(of: picture.size) { resize() }
-            .onChange(of: scale) { resize() }
-            .onChange(of: video) { resize() }
-            .allowsHitTesting(false)
+        Group {
+            if let frame = styled.frame, frame.fitsCanvas || anchorsToStyle {
+                PGSSubtitleImage(frame: frame, style: style, picture: picture, visible: visible)
+            } else if style.hdrEnabled, let frame = styled.frame, let image = frame.image, frame.size.width > 0, frame.size.height > 0 {
+                // A native CALayer cannot be captured by drawingGroup; the HDR path uses the same authored rectangle.
+                let x = picture.width / frame.size.width, y = picture.height / frame.size.height
+                Image(decorative: image, scale: 1)
+                    .resizable()
+                    .frame(width: frame.rect.width * x, height: frame.rect.height * y)
+                    .subtitleDynamicRange(style)
+                    .position(x: picture.minX + frame.rect.midX * x, y: picture.minY + frame.rect.midY * y)
+            } else {
+                StyledSubtitleLayer(frame: styled.frame)
+                    .frame(width: picture.width, height: picture.height)
+                    .position(x: picture.midX, y: picture.midY)
+            }
+        }
+        .opacity(style.clamped.opacity)
+        .onAppear { resize() }
+        .onChange(of: picture.size) { resize() }
+        .onChange(of: scale) { resize() }
+        .onChange(of: video) { resize() }
+        .allowsHitTesting(false)
     }
 
     private func resize() {
         styled.resize(canvas: CGSize(width: picture.width * scale, height: picture.height * scale), video: video)
+    }
+}
+
+/// The decoded bitmap already contains every line, including the gap between two languages.
+struct PGSSubtitleImage: View {
+    let frame: StyledSubtitleFrame
+    let style: SubtitleStyle
+    let picture: CGRect
+    let visible: CGRect
+
+    var body: some View {
+        if let image = frame.image {
+            let rect = frame.pgsImageRect(in: picture, visible: visible, style: style)
+            Image(decorative: image, scale: 1)
+                .resizable()
+                .frame(width: rect.width, height: rect.height)
+                .subtitleDynamicRange(style)
+                .position(x: rect.midX, y: rect.midY)
+        }
     }
 }
 
