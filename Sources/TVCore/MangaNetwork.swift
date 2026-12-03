@@ -59,9 +59,9 @@ enum MangaHTTP {
     static let plainUserAgent = "Dart/3.5 (dart:io)"
 
     /// One request with the jar's cookies; the jar keeps what the answer sets.
-    static func data(_ request: Request, notes: Bool = false) async throws -> (Data, HTTPURLResponse) {
+    static func data(_ request: Request, notes: Bool = false, maximumBytes: Int? = nil) async throws -> (Data, HTTPURLResponse) {
         do {
-            let (data, http) = try await answer(request)
+            let (data, http) = try await answer(request, maximumBytes: maximumBytes)
             if notes, let kind = MangaSiteProblem.kind(http, data) {
                 MangaSiteProblem.note(MangaSiteProblem(kind: kind, host: request.url.host ?? "", status: http.statusCode))
                 #if DEBUG
@@ -75,20 +75,95 @@ enum MangaHTTP {
         }
     }
 
-    private static func answer(_ request: Request) async throws -> (Data, HTTPURLResponse) {
+    /// Image callers supply a bound; source API calls keep their existing transport policy. A bounded read stays on
+    /// this session, so redirects still update the source cookie jar.
+    private static func read(_ request: URLRequest, maximumBytes: Int?) async throws -> (Data, URLResponse) {
+        #if DEBUG
+        // `-qaMangaOffline 1`: no comic site or page answers, as in airplane mode, to check cached chapters read offline.
+        if UserDefaults.standard.bool(forKey: "qaMangaOffline") {
+            NSLog("[mangaoffline] blocked %@", request.url?.absoluteString ?? "")
+            throw URLError(.notConnectedToInternet)
+        }
+        #endif
+        guard let maximumBytes else { return try await session.data(for: request) }
+        try Task.checkCancellation()
+        return try await BoundedRead(limit: max(0, maximumBytes)).run(request, in: session)
+    }
+
+    /// One answer read in the pieces the network delivers: refused at once when its declared length is over the
+    /// limit, and stopped as soon as what arrived passes it.
+    private final class BoundedRead: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+        private let limit: Int
+        private let lock = NSLock()
+        private var data = Data()
+        private var response: URLResponse?
+        private var continuation: CheckedContinuation<(Data, URLResponse), Error>?
+        init(limit: Int) { self.limit = limit }
+
+        func run(_ request: URLRequest, in session: URLSession) async throws -> (Data, URLResponse) {
+            let task = session.dataTask(with: request)
+            task.delegate = self
+            return try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { continuation in
+                    lock.withLock { self.continuation = continuation }
+                    task.resume()
+                }
+            } onCancel: { task.cancel() }
+        }
+
+        func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+                        completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+            guard response.expectedContentLength <= Int64(limit) else {
+                finish(.failure(URLError(.dataLengthExceedsMaximum)))
+                completionHandler(.cancel)
+                return
+            }
+            lock.withLock {
+                self.response = response
+                if response.expectedContentLength > 0 { data.reserveCapacity(Int(response.expectedContentLength)) }
+            }
+            completionHandler(.allow)
+        }
+
+        func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive chunk: Data) {
+            let over = lock.withLock { () -> Bool in
+                guard data.count + chunk.count <= limit else { return true }
+                data.append(chunk)
+                return false
+            }
+            if over { finish(.failure(URLError(.dataLengthExceedsMaximum))); dataTask.cancel() }
+        }
+
+        func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+            let (data, response) = lock.withLock { (self.data, self.response) }
+            if let error { finish(.failure(error)) }
+            else if let response { finish(.success((data, response))) }
+            else { finish(.failure(URLError(.badServerResponse))) }
+        }
+
+        private func finish(_ result: Result<(Data, URLResponse), Error>) {
+            let continuation = lock.withLock { () -> CheckedContinuation<(Data, URLResponse), Error>? in
+                defer { self.continuation = nil }
+                return self.continuation
+            }
+            continuation?.resume(with: result)
+        }
+    }
+
+    private static func answer(_ request: Request, maximumBytes: Int?) async throws -> (Data, HTTPURLResponse) {
         var request = request
         if let answer = signedOutFavorite(request) { return answer }
         let chosenAgent = request.headers.keys.contains { $0.lowercased() == "user-agent" }
         let host = request.url.host ?? ""
         if !chosenAgent, plainHosts.contains(host) { request.headers["User-Agent"] = plainUserAgent }
-        var (data, response) = try await session.data(for: request.urlRequest())
+        var (data, response) = try await read(request.urlRequest(), maximumBytes: maximumBytes)
         guard var http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
         MangaCookieJar.shared.store(http, for: http.url ?? request.url)
         let challenged = http.url?.path.contains("challenge") == true || http.value(forHTTPHeaderField: "cf-mitigated") == "challenge"
         if challenged, !chosenAgent, request.headers["User-Agent"] != plainUserAgent {
             plainHosts.insert(host)
             request.headers["User-Agent"] = plainUserAgent
-            (data, response) = try await session.data(for: request.urlRequest())
+            (data, response) = try await read(request.urlRequest(), maximumBytes: maximumBytes)
             guard let retried = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
             http = retried
             MangaCookieJar.shared.store(http, for: http.url ?? request.url)
@@ -112,7 +187,7 @@ enum MangaHTTP {
             waited += pause
             tries += 1
             _ = MangaDevice.renew(&request.headers)
-            (data, response) = try await session.data(for: request.urlRequest())
+            (data, response) = try await read(request.urlRequest(), maximumBytes: maximumBytes)
             guard let again = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
             http = again
             #if DEBUG
@@ -184,31 +259,56 @@ enum MangaHTTP {
 
 /// Cookies of every comic source, kept across launches (Network.setCookies/getCookies/deleteCookies too).
 public final class MangaCookieJar: @unchecked Sendable {
-    public static let shared = MangaCookieJar()
+    public static let shared = MangaCookieJar(vault: SecretVault(store: SecretStores.app, account: "comic-cookies",
+                                                                 legacyFile: SecretStores.isApp ? legacyFile : nil))
+    /// The jar is in the Keychain (#3782); it used to be this plain file, which the first read moves in and deletes.
+    static var legacyFile: URL { MangaLibrary.root.appendingPathComponent("cookies.json") }
     private let lock = NSLock()
     private var cookies: [HTTPCookie] = []
     private var loaded = false
-    private var file: URL { MangaLibrary.root.appendingPathComponent("cookies.json") }
+    /// What was last read or saved, so a reply that changes no cookie doesn't write the Keychain again.
+    private var saved: Data?
+    let vault: SecretVault
+
+    init(vault: SecretVault) { self.vault = vault }
 
     private func ensureLoaded() {
         guard !loaded else { return }
+        let data: Data?
+        do { data = try vault.read() } catch {
+            // A locked Keychain: cookies stay in memory, unsaved, and the next use tries again.
+            return
+        }
         loaded = true
-        guard let list = (try? JSONSerialization.jsonObject(with: Data(contentsOf: file))) as? [[String: Any]] else { return }
-        cookies = list.compactMap { item in
+        saved = data
+        guard let data, let list = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] else { return }
+        let stored = list.compactMap { item in
             var properties: [HTTPCookiePropertyKey: Any] = [.name: item["name"] ?? "", .value: item["value"] ?? "", .domain: item["domain"] ?? "", .path: item["path"] ?? "/"]
             if let expires = item["expires"] as? Double { properties[.expires] = Date(timeIntervalSince1970: expires) }
             if item["secure"] as? Bool == true { properties[.secure] = "TRUE" }
             return HTTPCookie(properties: properties)
         }.filter { $0.expiresDate.map { $0 > Date() } ?? true }
+        // Cookies received while the Keychain couldn't be read are newer than the saved ones.
+        cookies = stored.filter { old in !cookies.contains { Self.same($0, old) } } + cookies
+    }
+    private static func same(_ a: HTTPCookie, _ b: HTTPCookie) -> Bool {
+        a.name == b.name && a.domain.lowercased() == b.domain.lowercased() && a.path == b.path
     }
     private func save() {
-        let list: [[String: Any]] = cookies.filter { !$0.isSessionOnly || true }.map { cookie in
+        guard loaded else { return }
+        let list: [[String: Any]] = cookies.map { cookie in
             var item: [String: Any] = ["name": cookie.name, "value": cookie.value, "domain": cookie.domain, "path": cookie.path, "secure": cookie.isSecure]
             if let expires = cookie.expiresDate { item["expires"] = expires.timeIntervalSince1970 }
             return item
         }
-        try? FileManager.default.createDirectory(at: MangaLibrary.root, withIntermediateDirectories: true)
-        if let data = try? JSONSerialization.data(withJSONObject: list) { try? data.write(to: file, options: .atomic) }
+        let data = list.isEmpty ? nil : try? JSONSerialization.data(withJSONObject: list, options: .sortedKeys)
+        guard data != saved else { return }
+        do {
+            try vault.write(data)
+            saved = data
+        } catch {
+            Diagnostics.shared.record(.warning, "secrets", "comic cookies not saved: \(error)")
+        }
     }
 
     private static func matches(_ cookie: HTTPCookie, _ url: URL) -> Bool {

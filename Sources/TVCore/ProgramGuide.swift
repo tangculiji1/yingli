@@ -29,41 +29,105 @@ public enum GuideAddress: Hashable, Sendable {
         } else {
             guard !text.isEmpty, let url = try? WebAddress.resolve(text, relativeTo: origin),
                   ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return nil }
-            self = .xmltv(url)
+            self = Self.diypTemplate(url).map(GuideAddress.perChannel) ?? .xmltv(url)
         }
     }
 
-    /// A per-channel address for `name` on the day of `date`, in China's time zone as those servers keep it.
-    public func address(for name: String, on date: Date) -> URL? {
+    /// An address the viewer typed in for a playlist (#3810). It stands on its own: a bare `epg.example.com/e.xml` was
+    /// read as a path on the playlist's server, and a `{name}` address without `http://` was dropped without a word.
+    public init?(typed text: String) {
+        self.init(WebAddress.schemed(typed: text))
+    }
+
+    /// Every guide `text` names, in order (#3810). `x-tvg-url`, TVBox's `epg` and DIYP players' guide fields take several
+    /// addresses separated by commas; only the first was used, so a first guide that was down (or had nothing for the
+    /// playlist's channels) left the guide empty while the next one would have answered.
+    public static func list(_ text: String, relativeTo origin: URL? = nil) -> [GuideAddress] {
+        unique(pieces(text).compactMap { GuideAddress($0, relativeTo: origin) })
+    }
+
+    /// `list(_:)` for addresses the viewer typed in.
+    public static func list(typed text: String) -> [GuideAddress] {
+        unique(pieces(text).compactMap { GuideAddress(typed: $0) })
+    }
+
+    private static func unique(_ list: [GuideAddress]) -> [GuideAddress] {
+        var seen = Set<GuideAddress>()
+        return list.filter { seen.insert($0).inserted }
+    }
+
+    /// `a.xml, b.xml.gz`: addresses split at commas (also `，`) and line breaks. A comma inside one address, in a query
+    /// value, keeps it whole: the text splits only when every piece is an address of its own.
+    public static func pieces(_ text: String) -> [String] {
+        let parts = text.components(separatedBy: CharacterSet(charactersIn: ",\u{FF0C}\n\r"))
+            .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        guard parts.count > 1, parts.allSatisfy({ $0.contains("://") || WebAddress.schemed(typed: $0) != $0 }) else {
+            return [text.trimmingCharacters(in: .whitespacesAndNewlines)]
+        }
+        return parts
+    }
+
+    /// A DIYP server's address given without `{name}`, as DIYP players take it: `…/api/diyp/`, or `…?ch=` with the name
+    /// left off. Those players add the channel and the day themselves; read as an XMLTV file, the server's JSON (or a
+    /// default channel's day) gave nothing, and the guide stayed empty without saying why (#3810).
+    static func diypTemplate(_ url: URL) -> String? {
+        var text = url.absoluteString
+        if let fragment = text.firstIndex(of: "#") { text = String(text[..<fragment]) }
+        let emptyName = #"([?&](?:ch|channel)=)(?=&|$)"#
+        if text.range(of: emptyName, options: [.regularExpression, .caseInsensitive]) != nil {
+            text = text.replacingOccurrences(of: emptyName, with: "$1{name}", options: [.regularExpression, .caseInsensitive])
+        } else {
+            let path = url.path.lowercased()
+            guard path.contains("diyp"), !["xml", "gz", "xmltv"].contains(url.pathExtension.lowercased()),
+                  text.range(of: #"[?&](?:ch|channel)="#, options: [.regularExpression, .caseInsensitive]) == nil else { return nil }
+            text += (text.contains("?") ? (text.hasSuffix("?") || text.hasSuffix("&") ? "" : "&") : "?") + "ch={name}"
+        }
+        let emptyDate = #"([?&]date=)(?=&|$)"#
+        if text.range(of: emptyDate, options: [.regularExpression, .caseInsensitive]) != nil {
+            text = text.replacingOccurrences(of: emptyDate, with: "$1{date}", options: [.regularExpression, .caseInsensitive])
+        } else if text.range(of: #"[?&]date="#, options: [.regularExpression, .caseInsensitive]) == nil {
+            text += "&date={date}"
+        }
+        return text
+    }
+
+    /// A per-channel address for `name` on the day of `date`, in China's time zone as those servers keep it (or the
+    /// source's own).
+    public func address(for name: String, on date: Date, timeZone: TimeZone = ProgramGuide.chinaTime) -> URL? {
         guard case let .perChannel(template) = self else { return nil }
         var allowed = CharacterSet.urlQueryAllowed
         allowed.remove(charactersIn: "&+=?#")
         return URL(string: template
             .replacingOccurrences(of: "{name}", with: name.addingPercentEncoding(withAllowedCharacters: allowed) ?? name)
-            .replacingOccurrences(of: "{date}", with: ProgramGuide.dayString(date)))
+            .replacingOccurrences(of: "{date}", with: ProgramGuide.dayString(date, timeZone: timeZone)))
     }
 }
 
 /// What's on a playlist's channels, by a key of each name and id the guide gives a channel (#802).
 public struct ProgramGuide: Sendable {
-    /// Programmes in time order, by `key(_:)`.
+    /// Programmes in time order, by `key(_:)`. Where guide channels share a key ("CCTV1" and "CCTV1 HD"), the first
+    /// one in the guide has it.
     let schedules: [String: [Programme]]
-    public var isEmpty: Bool { schedules.isEmpty }
+    /// The same programmes by each guide channel's exact id, which a playlist's `tvg-id` names: "News-HD" and "news"
+    /// share a key but are two channels.
+    var exact: [String: [Programme]] = [:]
+    public var isEmpty: Bool { schedules.isEmpty && exact.isEmpty }
 
-    /// The channel's programmes: by its `tvg-id`/`tvg-name`, else by its name.
+    /// The channel's programmes: by its exact `tvg-id`/`tvg-name`, else by the key of that or of its name.
     public func schedule(for channel: Channel) -> [Programme]? {
+        if let id = channel.guideID, let found = exact[id] { return found }
         for name in [channel.guideID, channel.name].compactMap({ $0 }) {
             if let found = schedules[Self.key(name)] { return found }
         }
         return nil
     }
 
-    /// The keys a guide's channels are looked up by, for the channels a playlist lists.
+    /// The keys (and exact ids) a guide's channels are looked up by, for the channels a playlist lists.
     public static func wanted(_ channels: [Channel]) -> Set<String> {
         var keys = Set<String>()
         for channel in channels {
             keys.insert(key(channel.name))
-            if let id = channel.guideID { keys.insert(key(id)) }
+            if let id = channel.guideID { keys.insert(id); keys.insert(key(id)) }
         }
         return keys
     }
@@ -71,7 +135,11 @@ public struct ProgramGuide: Sendable {
     /// One key for the ways playlists and guides write a channel's name: "CCTV-1 综合", "CCTV1 高清" and "cctv1" are
     /// one channel, as are "湖南卫视HD" and "湖南卫视".
     public static func key(_ name: String) -> String {
-        let folded = (name.applyingTransform(.fullwidthToHalfwidth, reverse: false) ?? name).lowercased()
+        let whole = (name.applyingTransform(.fullwidthToHalfwidth, reverse: false) ?? name).lowercased()
+        // A picture size or a note in brackets is no part of the name: "CCTV-1 1080P" is CCTV1, not "CCTV11080", and
+        // "Anhui TV (1080p) [Not 24/7]" is Anhui TV (#3810). A name that is nothing else keeps it.
+        let plain = whole.replacingOccurrences(of: #"\[[^\]]*\]|(?<![a-z0-9])\d{3,4}[pi](?![a-z0-9])"#, with: " ", options: .regularExpression)
+        let folded = plain.unicodeScalars.contains(where: CharacterSet.alphanumerics.contains) ? plain : whole
         var text = String(String.UnicodeScalarView(folded.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) || $0 == "+" }))
         if text.hasPrefix("cctv") {
             let rest = text.dropFirst(4)
@@ -111,19 +179,26 @@ public struct ProgramGuide: Sendable {
         parser.shouldResolveExternalEntities = false
         // A guide cut short (a dropped connection, a bad character near the end) keeps what was read.
         if !parser.parse(), reader.programmes.isEmpty { throw parser.parserError ?? TVError.invalidConfiguration }
-        var schedules: [String: [Programme]] = [:]
-        for (id, list) in reader.programmes {
+        var schedules: [String: [Programme]] = [:], exact: [String: [Programme]] = [:]
+        // In the guide's order, so the first of the channels that share a key keeps it, every time.
+        for id in reader.order {
+            guard let list = reader.programmes[id] else { continue }
             let keys = reader.channelKeys[id] ?? [key(id)]
             let sorted = closingGaps(list.sorted { $0.start < $1.start })
+            if wanted?.contains(id) ?? true { exact[id] = sorted }
             for key in keys where schedules[key] == nil && (wanted?.contains(key) ?? true) { schedules[key] = sorted }
         }
-        return ProgramGuide(schedules: schedules)
+        return ProgramGuide(schedules: schedules, exact: exact)
     }
 
     /// `20261114083000 +0800`.
     static func xmltvDate(_ text: String?) -> Date? {
         guard let text else { return nil }
-        let parts = text.split(separator: " ", omittingEmptySubsequences: true)
+        var parts = text.split(separator: " ", omittingEmptySubsequences: true)
+        // `20261114083000+0800`: some guides leave out the space, and the offset was dropped (hours off).
+        if parts.count == 1, let first = parts.first, let sign = first.dropFirst(12).firstIndex(where: { $0 == "+" || $0 == "-" }) {
+            parts = [first[..<sign], first[sign...]]
+        }
         guard let stamp = parts.first?.utf8.map({ Int($0) - 48 }), stamp.count >= 12, stamp.prefix(14).allSatisfy({ (0...9).contains($0) })
         else { return nil }
         func number(_ range: Range<Int>) -> Int { range.reduce(0) { $0 * 10 + stamp[$1] } }
@@ -161,23 +236,23 @@ public struct ProgramGuide: Sendable {
 
     // MARK: DIYP
 
-    static let chinaTime = TimeZone(identifier: "Asia/Shanghai")!
+    public static let chinaTime = TimeZone(identifier: "Asia/Shanghai")!
 
-    /// `2026-11-14` in China's time zone.
-    static func dayString(_ date: Date) -> String {
+    /// `2026-11-14` in China's time zone (or `timeZone`).
+    static func dayString(_ date: Date, timeZone: TimeZone = chinaTime) -> String {
         var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = chinaTime
+        calendar.timeZone = timeZone
         let parts = calendar.dateComponents([.year, .month, .day], from: date)
         return String(format: "%04d-%02d-%02d", parts.year ?? 1970, parts.month ?? 1, parts.day ?? 1)
     }
 
     /// A DIYP answer, `{"epg_data": [{"start": "19:00", "end": "19:30", "title": "…"}]}`, for the day of `date` in
-    /// China's time zone.
-    public static func diyp(_ data: Data, on date: Date) -> [Programme] {
+    /// China's time zone (or `timeZone`, whose daylight-saving days are kept).
+    public static func diyp(_ data: Data, on date: Date, timeZone: TimeZone = chinaTime) -> [Programme] {
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let entries = object["epg_data"] as? [[String: Any]] else { return [] }
         var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = chinaTime
+        calendar.timeZone = timeZone
         let midnight = calendar.startOfDay(for: date)
         func time(_ value: Any?) -> TimeInterval? {
             guard let text = value as? String else { return nil }
@@ -189,10 +264,16 @@ public struct ProgramGuide: Sendable {
         for entry in entries {
             guard let title = (entry["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty,
                   let start = time(entry["start"]) else { continue }
-            let from = midnight.addingTimeInterval(start)
-            var end = time(entry["end"]).map { midnight.addingTimeInterval($0) } ?? .distantFuture
+            // A wall-clock time of the day, also on a day that changes to or from daylight saving time.
+            func clock(_ value: TimeInterval) -> Date {
+                value == 86_400 ? calendar.date(byAdding: .day, value: 1, to: midnight) ?? midnight.addingTimeInterval(value)
+                    : calendar.date(bySettingHour: Int(value) / 3600, minute: Int(value) % 3600 / 60, second: 0, of: midnight)
+                        ?? midnight.addingTimeInterval(value)
+            }
+            let from = clock(start)
+            var end = time(entry["end"]).map(clock) ?? .distantFuture
             // A programme that runs past midnight ends "the next day" at an earlier time.
-            if end <= from { end = end.addingTimeInterval(86_400) }
+            if end <= from { end = calendar.date(byAdding: .day, value: 1, to: end) ?? end.addingTimeInterval(86_400) }
             list.append(Programme(title: title, start: from, end: end))
         }
         return closingGaps(list.sorted { $0.start < $1.start })
@@ -207,6 +288,9 @@ private final class XMLTVReader: NSObject, XMLParserDelegate {
     /// The keys of each `<channel id>`'s id and display names.
     var channelKeys: [String: [String]] = [:]
     var programmes: [String: [Programme]] = [:]
+    /// Channel ids in the order the guide first names them.
+    private(set) var order: [String] = []
+    private var named = Set<String>()
     private var kept: [String: Bool] = [:]
     private var channel: String?
     private var keys: [String] = []
@@ -217,10 +301,12 @@ private final class XMLTVReader: NSObject, XMLParserDelegate {
 
     init(wanted: Set<String>?, from: Date, to: Date) { self.wanted = wanted; self.from = from; self.to = to }
 
+    private func note(_ id: String) { if named.insert(id).inserted { order.append(id) } }
+
     private func keeps(_ id: String) -> Bool {
         if let known = kept[id] { return known }
         let keys = channelKeys[id] ?? [ProgramGuide.key(id)]
-        let keep = wanted.map { wanted in keys.contains { wanted.contains($0) } } ?? true
+        let keep = wanted.map { wanted in wanted.contains(id) || keys.contains { wanted.contains($0) } } ?? true
         kept[id] = keep
         return keep
     }
@@ -256,7 +342,7 @@ private final class XMLTVReader: NSObject, XMLParserDelegate {
             if !name.isEmpty { keys.append(ProgramGuide.key(name)) }
             reading = false
         case "channel":
-            if let channel { channelKeys[channel] = keys }
+            if let channel { channelKeys[channel] = keys; note(channel) }
             channel = nil; keys = []
         case "title" where programme != nil && title == nil:
             title = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -264,6 +350,7 @@ private final class XMLTVReader: NSObject, XMLParserDelegate {
         case "programme":
             if let programme, let title, !title.isEmpty {
                 programmes[programme.channel, default: []].append(Programme(title: title, start: programme.start, end: programme.end))
+                note(programme.channel)
             }
             programme = nil; title = nil; reading = false
         default:
@@ -276,54 +363,76 @@ private final class XMLTVReader: NSObject, XMLParserDelegate {
 /// main thread.
 public actor ProgramGuides {
     public static let shared = ProgramGuides()
-    private struct Loaded { let guide: ProgramGuide; let wanted: Set<String>; let at: Date }
-    private var guides: [URL: Loaded] = [:]
-    private var loading: [URL: Task<Loaded, Error>] = [:]
-    private var days: [URL: (programmes: [Programme], at: Date)] = [:]
-    private let http = HTTPClient()
+    /// Kept by address and by the headers it was asked with (`GuideRequestContext`): a guide one account's
+    /// credentials asked for never serves another account, while playlists that ask a guide the same way share it.
+    /// A per-channel answer is kept per day too.
+    private struct Key: Hashable { let url: URL; let headers: [String: String]; var day = "" }
+    private struct Loaded { let guide: ProgramGuide; let wanted: Set<String>; let at: Date; let lookback: TimeInterval }
+    private var guides: [Key: Loaded] = [:]
+    private var loading: [Key: Task<Loaded, Error>] = [:]
+    private var days: [Key: (programmes: [Programme], at: Date)] = [:]
+    /// When a per-channel address that failed may be asked again.
+    private var failures: [Key: Date] = [:]
+    private let http: HTTPClient
     /// Guides list today and the next days; a few hours on, the programmes kept have moved on.
     private let lifetime: TimeInterval = 3 * 3600
 
-    /// The XMLTV guide at `url`, for `channels`.
-    public func guide(_ url: URL, for channels: [Channel]) async throws -> ProgramGuide {
+    init(http: HTTPClient = HTTPClient()) { self.http = http }
+
+    /// The XMLTV guide at `url`, for `channels`, asked with the headers `context` gives that address.
+    public func guide(_ url: URL, for channels: [Channel], context: GuideRequestContext = .init()) async throws -> ProgramGuide {
+        let headers = context.headers(for: url), key = Key(url: url, headers: headers)
         let wanted = ProgramGuide.wanted(channels)
-        if let loaded = guides[url], loaded.wanted.isSuperset(of: wanted), Date().timeIntervalSince(loaded.at) < lifetime {
+        let lookback = ProgramCatchup.lookback(for: channels)
+        if let loaded = guides[key], loaded.wanted.isSuperset(of: wanted), loaded.lookback >= lookback, Date().timeIntervalSince(loaded.at) < lifetime {
             return loaded.guide
         }
-        if let task = loading[url] {
+        if let task = loading[key] {
             let loaded = try await task.value
-            if loaded.wanted.isSuperset(of: wanted) { return loaded.guide }
+            if loaded.wanted.isSuperset(of: wanted), loaded.lookback >= lookback { return loaded.guide }
         }
         // Another playlist sharing the guide asks for its channels too.
-        let union = guides[url].map { Date().timeIntervalSince($0.at) < lifetime ? $0.wanted.union(wanted) : wanted } ?? wanted
+        let union = guides[key].map { Date().timeIntervalSince($0.at) < lifetime ? $0.wanted.union(wanted) : wanted } ?? wanted
+        let history = max(lookback, guides[key].map { Date().timeIntervalSince($0.at) < lifetime ? $0.lookback : 3600 } ?? 3600)
         let task = Task { [http] in
-            let (data, _) = try await http.get(url, limit: 60_000_000)
+            let (data, _) = try await http.get(url, headers: headers, limit: 60_000_000)
             let now = Date()
-            let guide = try ProgramGuide.xmltv(data, wanted: union, from: now.addingTimeInterval(-3600), to: now.addingTimeInterval(30 * 3600))
-            return Loaded(guide: guide, wanted: union, at: now)
+            let guide = try ProgramGuide.xmltv(data, wanted: union, from: now.addingTimeInterval(-history), to: now.addingTimeInterval(30 * 3600))
+            return Loaded(guide: guide, wanted: union, at: now, lookback: history)
         }
-        loading[url] = task
-        defer { loading[url] = nil }
+        loading[key] = task
+        defer { loading[key] = nil }
         let loaded = try await task.value
         if guides.count >= 4, let oldest = guides.min(by: { $0.value.at < $1.value.at })?.key { guides[oldest] = nil }
-        guides[url] = loaded
+        guides[key] = loaded
         return loaded.guide
     }
 
-    /// Today's programmes of the channel `name` from a per-channel address; nil when the ask was cancelled. A failed
-    /// ask counts as no programmes, so the server isn't asked again for a while.
-    public func schedule(_ address: GuideAddress, name: String) async -> [Programme]? {
-        let now = Date()
-        guard let url = address.address(for: name, on: now) else { return [] }
-        if let day = days[url], now.timeIntervalSince(day.at) < lifetime { return day.programmes }
-        let programmes: [Programme]
-        do { programmes = ProgramGuide.diyp(try await http.get(url).0, on: now) }
-        catch {
+    /// Programmes on `date` (today by default) from a per-channel address; nil when the ask was cancelled. A failed
+    /// ask isn't repeated for a few minutes, and answers with the day's earlier programmes, if any, meanwhile.
+    public func schedule(_ address: GuideAddress, name: String, context: GuideRequestContext = .init(), on date: Date = Date()) async -> [Programme]? {
+        let now = Date(), zone = context.timeZone
+        let day = ProgramGuide.dayString(date, timeZone: zone)
+        if case let .perChannel(template) = address, !template.contains("{date}"), day != ProgramGuide.dayString(now, timeZone: zone) { return [] }
+        guard let url = address.address(for: name, on: date, timeZone: zone) else { return [] }
+        let headers = context.headers(for: url), key = Key(url: url, headers: headers, day: day + "|" + zone.identifier)
+        if let kept = days[key], now.timeIntervalSince(kept.at) < lifetime { return kept.programmes }
+        if let retry = failures[key], now < retry { return days[key]?.programmes ?? [] }
+        do {
+            let programmes = ProgramGuide.diyp(try await http.get(url, headers: headers).0, on: date, timeZone: zone)
+            failures[key] = nil
+            if days.count > 600 { days = days.filter { now.timeIntervalSince($0.value.at) < lifetime } }
+            days[key] = (programmes, now)
+            return programmes
+        } catch {
             if error is CancellationError || (error as? URLError)?.code == .cancelled || Task.isCancelled { return nil }
-            programmes = []
+            if failures.count > 600 { failures = failures.filter { now < $0.value } }
+            // Once per server, so a diagnostic log says why a guide stays empty (#3810), not once per channel.
+            if !failures.keys.contains(where: { $0.url.host() == url.host() }) {
+                Diagnostics.shared.record(.warning, "live", "guide not loaded host=\(url.host() ?? "-"): \(error.localizedDescription)")
+            }
+            failures[key] = now.addingTimeInterval(300)
+            return days[key]?.programmes ?? []
         }
-        if days.count > 600 { days = days.filter { now.timeIntervalSince($0.value.at) < lifetime } }
-        days[url] = (programmes, now)
-        return programmes
     }
 }
