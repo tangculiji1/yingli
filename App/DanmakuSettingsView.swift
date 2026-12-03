@@ -237,7 +237,7 @@ private struct FormDanmakuSettingsPage: View {
                     }
                     ForEach(settings.words, id: \.self) { word in
                         HStack(spacing: 10) {
-                            Text(word).lineLimit(1).truncationMode(.middle)
+                            Label { Text(word).lineLimit(1).truncationMode(.middle) } icon: { SettingsIcon(symbol: "nosign", tint: .red) }
                             if DanmakuFilter.isPattern(word) {
                                 Image(systemName: "chevron.left.forwardslash.chevron.right").font(.caption).foregroundStyle(.secondary)
                             }
@@ -257,8 +257,7 @@ private struct FormDanmakuSettingsPage: View {
                 // Matching, the preferred platform and the server, as in the player's Danmaku Settings sheet.
                 DanmakuServiceSettings(showsSwitch: false, showsDisplay: false)
                 Section {
-                    Button(L10n.text("Reset to Standard")) { settings.reset() }
-                        .formRowButton()
+                    SettingsActionRow(symbol: "arrow.counterclockwise", title: L10n.text("Reset to Standard")) { settings.reset() }
                         .disabled(settings.isStandard)
                 } footer: {
                     Text(DanmakuSettings.appliesNote)
@@ -461,8 +460,20 @@ private struct TVDanmakuServerPage: View {
     @State private var servers = DanmakuService.servers()
 
     var body: some View {
+        // With a single server the page has no focusable row at all, so on tvOS a Menu/Back press went to the system and
+        // left the app instead of going back (#3341): claim focus and route the exit to dismiss, as the account pages do.
+        // Only then: `loadingFocus` makes the whole page one focusable view, and with two or more servers that view took
+        // the focus the Move and Remove rows inside it needed, so none of them could be selected (#3644, #3973).
+        if servers.count > 1 {
+            page
+        } else {
+            page.loadingFocus(takeFocus: true) { dismiss() }
+        }
+    }
+
+    private var page: some View {
         let index = servers.firstIndex(of: address) ?? 0
-        TVSettingsSubpage(symbol: "server.rack", title: DanmakuService.title(for: address)) {
+        return TVSettingsSubpage(symbol: "server.rack", title: DanmakuService.title(for: address)) {
             if servers.count > 1 {
                 TVSettingsSection(title: L10n.text("Order")) {
                     if index > 1 { TVSettingsAction(title: L10n.text("Move to Top")) { try? DanmakuService.move(address, to: 0) } }

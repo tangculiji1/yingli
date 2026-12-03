@@ -6,8 +6,11 @@ import TVCore
 struct LivePlatformView: View {
     let platform: LivePlatform
     var initialQuery = ""
+    @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
     @State private var areas: [LiveArea] = []
+    @State private var areaGroups: [LiveAreaGroup] = []
+    @State private var selectedGroup: LiveAreaGroup?
     @State private var area: LiveArea?
     @State private var rooms: [LiveRoom] = []
     @State private var page = 0
@@ -83,19 +86,49 @@ struct LivePlatformView: View {
         }
     }
 
+    private var areaPinScope: String { PinnedTabs.scope(kind: "livePlatform", owner: platform.id) }
     @ViewBuilder private var browse: some View {
         if platform.account == "douyin" && !searchable { DouyinSignInBanner() }
-        if areas.count > 1 {
-            ChipRow {
+        if areaGroups.count > 1 {
+            ChipRow(scrollTo: selectedGroup?.id) {
+                // Lazy: a platform can list hundreds of categories, and hundreds of glass chips made at once in one
+                // glass container stuttered as the row scrolled (#3587). Only the chips in view are made.
                 GlassGroup(spacing: 8) {
-                    HStack(spacing: 8) {
-                        ForEach(areas) { value in
-                            Chip(title: value.name, selected: area == value) { select(value) }
+                    LazyHStack(spacing: 8) {
+                        ForEach(store.pinnedTabs.arrange(areaGroups, scope: areaPinScope, id: \.id)) { group in
+                            let pinned = store.pinnedTabs.contains(scope: areaPinScope, id: group.id)
+                            Chip(title: group.name, selected: selectedGroup?.id == group.id, symbol: pinned ? "pin.fill" : nil) { select(group) }
+                                .id(group.id)
+                                .pinTabMenu(pinned: pinned) {
+                                    store.pinnedTabs.toggle(scope: areaPinScope, id: group.id)
+                                    if !pinned { select(group) }
+                                }
                         }
                     }
                 }.padding(.vertical, 4)
             }
-        } else if areas.isEmpty && loader != nil { ChipSkeletonRow() }
+        } else if areaGroups.isEmpty && loader != nil {
+            ChipSkeletonRow()
+        }
+        if let selectedGroup, selectedGroup.isHierarchical, selectedGroup.areas.count > 1 {
+            // Second-level areas pin within their own group, never across the platform's other groups.
+            let subPinScope = areaPinScope + "|" + selectedGroup.id
+            ChipRow(scrollTo: area?.id) {
+                GlassGroup(spacing: 8) {
+                    LazyHStack(spacing: 8) {
+                        ForEach(store.pinnedTabs.arrange(selectedGroup.areas, scope: subPinScope, id: \.id)) { value in
+                            let pinned = store.pinnedTabs.contains(scope: subPinScope, id: value.id)
+                            Chip(title: value.name, selected: area == value, symbol: pinned ? "pin.fill" : nil) { select(value) }
+                                .id(value.id)
+                                .pinTabMenu(pinned: pinned) {
+                                    store.pinnedTabs.toggle(scope: subPinScope, id: value.id)
+                                    if !pinned { select(value) }
+                                }
+                        }
+                    }
+                }.padding(.vertical, 4)
+            }
+        }
         if let error {
             #if !os(tvOS)
             if needsSignIn, signInFlow != nil || qrPlan != nil || deviceCode {
@@ -138,8 +171,9 @@ struct LivePlatformView: View {
     }
 
     private func failure(_ error: String) -> some View {
-        ErrorState(title: L10n.text("Unable to Load Channels"), message: L10n.text("Try again, or choose another source to keep watching."),
-                   details: error, retry: { reload() }, goBack: { dismiss() }, busy: loader != nil)
+        let shown = ErrorPresentation.summarize(error, fallback: L10n.text("Try again, or choose another source to keep watching."))
+        return ErrorState(title: L10n.text("Unable to Load Channels"), message: shown.message,
+                   details: shown.details, retry: { reload() }, goBack: { dismiss() }, busy: loader != nil)
             .padding(.vertical, 24).tvFocusSection()
     }
 
@@ -152,22 +186,29 @@ struct LivePlatformView: View {
         #endif
         if needsSignIn, qrPlan == nil, let id = platform.plugin { qrPlan = await LivePlugins.shared.qrLogin(id) }
         if needsSignIn, !deviceCode, let id = platform.plugin { deviceCode = await LivePlugins.shared.signsInByDeviceCode(id) }
-        self.error = error.localizedDescription
+        self.error = ErrorPresentation.reason(for: error)
     }
 
     private func reload() {
         loader?.cancel()
-        areas = []; rooms = []; page = 0; exhausted = false; error = nil; needsSignIn = false; feed = nil
+        areas = []; areaGroups = []; selectedGroup = nil; rooms = []; page = 0; exhausted = false; error = nil; needsSignIn = false; feed = nil
         loader = Task {
             do {
-                let found = try await LiveCatalog.areas(platform)
+                let found = try await LiveCatalog.areaGroups(platform)
                 guard !Task.isCancelled else { return }
-                areas = found
-                var chosen = found.first
+                areaGroups = found
+                areas = found.flatMap(\.areas)
+                // Pinned groups come first; so do a group's pinned areas.
+                var group = store.pinnedTabs.firstPinned(found, scope: areaPinScope, id: \.id) ?? found.first
+                var chosen = group.flatMap { store.pinnedTabs.firstPinned($0.areas, scope: areaPinScope + "|" + $0.id, id: \.id) ?? $0.areas.first }
                 #if DEBUG
                 // `-qaLiveArea <name>` opens that area, for screenshots.
-                if let name = UserDefaults.standard.string(forKey: "qaLiveArea"), let match = found.first(where: { $0.name == name }) { chosen = match }
+                if let name = UserDefaults.standard.string(forKey: "qaLiveArea"), let match = areas.first(where: { $0.name == name }) {
+                    chosen = match
+                    group = found.first(where: { $0.areas.contains(match) })
+                }
                 #endif
+                selectedGroup = group
                 area = chosen
                 loader = nil
                 more()
@@ -179,11 +220,26 @@ struct LivePlatformView: View {
         }
     }
 
+    private func select(_ group: LiveAreaGroup) {
+        guard group.id != selectedGroup?.id, let first = defaultArea(in: group) else { return }
+        selectedGroup = group
+        selectArea(first)
+    }
+
     private func select(_ value: LiveArea) {
         guard value != area else { return }
+        if let group = areaGroups.first(where: { $0.areas.contains(value) }) { selectedGroup = group }
+        selectArea(value)
+    }
+
+    private func selectArea(_ value: LiveArea) {
         loader?.cancel(); loader = nil
         area = value; rooms = []; page = 0; exhausted = false; error = nil; feed = nil
         more()
+    }
+
+    private func defaultArea(in group: LiveAreaGroup) -> LiveArea? {
+        group.areas.first { ["全部", "all", "全部直播"].contains($0.name.lowercased()) } ?? group.areas.first
     }
 
     /// The next page of the selected area.
@@ -316,8 +372,9 @@ private struct LiveRoomSearch: View {
     var body: some View {
         Group {
             if let error {
-                ErrorState(title: L10n.text("Search Failed"), message: L10n.text("Check your network connection and try again."),
-                           details: error, symbol: "exclamationmark.magnifyingglass")
+                let shown = ErrorPresentation.summarize(error, fallback: L10n.text("Check your network connection and try again."))
+                ErrorState(title: L10n.text("Search Failed"), message: shown.message,
+                           details: shown.details, symbol: "exclamationmark.magnifyingglass")
                     .padding(.vertical, 24)
             } else if rooms.isEmpty {
                 if searching { ProgressView().frame(maxWidth: .infinity).padding(.vertical, 60) }
@@ -327,7 +384,9 @@ private struct LiveRoomSearch: View {
             }
         }
         .task(id: query) {
-            searching = true; error = nil
+            // The view is reused as query changes; drop the last keyword's rooms so they don't show as this
+            // keyword's while the new search is debounced and in flight (as LiveSearchResults does below).
+            searching = true; error = nil; rooms = []
             // Wait for the typing to pause.
             try? await Task.sleep(for: .milliseconds(450))
             guard !Task.isCancelled else { return }
@@ -336,7 +395,7 @@ private struct LiveRoomSearch: View {
             catch {
                 guard !Task.isCancelled else { return }
                 Diagnostics.shared.failure("live", "\(platform.id) search", error)
-                self.error = error.localizedDescription; rooms = []
+                self.error = ErrorPresentation.reason(for: error); rooms = []
             }
             if !Task.isCancelled { searching = false }
         }
@@ -398,7 +457,10 @@ struct LiveSearchResults: View {
             guard !Task.isCancelled else { return }
             await withTaskGroup(of: (LivePlatform, Result<[LiveRoom], Error>).self) { group in
                 for platform in platforms {
-                    group.addTask { await (platform, Result { try await LiveCatalog.search(platform, keyword: query) }) }
+                    group.addTask {
+                        do { return (platform, .success(try await LiveCatalog.search(platform, keyword: query))) }
+                        catch { return (platform, .failure(error)) }
+                    }
                 }
                 for await (platform, result) in group where !Task.isCancelled {
                     switch result {

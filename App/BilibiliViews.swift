@@ -378,6 +378,20 @@ struct BilibiliActionBar: View {
                     .accessibilityIdentifier("bilibili.later")
                 action("text.bubble", on: false, count: state?.replies, title: L10n.text("Comments")) { showsComments = true }
                     .accessibilityIdentifier("bilibili.comments")
+                #if !os(tvOS)
+                if let url = BilibiliAPI.pageURL(bvid: bvid) {
+                    ShareLink(item: url) {
+                        VStack(spacing: 4) {
+                            Image(systemName: "square.and.arrow.up").font(.title3)
+                            Text(L10n.text("Share")).font(.caption).lineLimit(1)
+                        }
+                        .frame(minWidth: 56).padding(.vertical, 6).padding(.horizontal, 4)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("bilibili.share")
+                }
+                #endif
             }
             .disabled(state == nil)
             .tvFocusSection()
@@ -394,7 +408,12 @@ struct BilibiliActionBar: View {
         #if os(tvOS)
         .fullScreenCover(isPresented: $showsComments) { comments }
         #else
-        .sheet(isPresented: $showsComments) { comments }
+        // Half height over the video with the room to read on, as the page's comments sheet shows
+        // them (#3149): undetented, a sheet starts where the system puts it, which varied.
+        .sheet(isPresented: $showsComments) { comments
+            .presentationDetents([.medium, .large])
+            .presentationBackgroundInteraction(.enabled(upThrough: .medium))
+        }
         #endif
     }
 
@@ -982,9 +1001,13 @@ struct BilibiliShelves: View {
     let client: CatalogClient
     /// The recommendations are in: the rows may ask the source now.
     let ready: Bool
+    /// The Bilibili login the page loaded with: signing in or out reloads the rows with the account's or without (#3858).
+    var login = ""
     let open: (String) -> Void
     private struct Shelf: Identifiable { let id: String; let title: String; var videos: [Video] }
     @State private var shelves: [Shelf] = []
+    /// The login `shelves` were loaded with.
+    @State private var loadedLogin: String?
     @State private var live: [BilibiliAPI.LiveNow] = []
 
     var body: some View {
@@ -1021,7 +1044,7 @@ struct BilibiliShelves: View {
             }
         }
         .padding(.horizontal, -DiscoverLayout.gutter)
-        .task(id: ready) { if ready { await load() } }
+        .task(id: [ready ? "ready" : "", login]) { if ready { await load() } }
         #endif
     }
 
@@ -1059,12 +1082,13 @@ struct BilibiliShelves: View {
             }
         }
         .padding(.horizontal, -DiscoverLayout.gutter)
-        .task(id: ready) { if ready { await load() } }
+        .task(id: [ready ? "ready" : "", login]) { if ready { await load() } }
     }
     #endif
 
     private func load() async {
-        guard shelves.isEmpty else { return }
+        guard shelves.isEmpty || loadedLogin != login else { return }
+        loadedLogin = login; live = []
         let signedIn = BilibiliAPI.signedIn
         var wanted: [(String, String)] = []
         if signedIn { wanted += [("my_dynamic", L10n.text("Following")), ("my_later", L10n.text("Watch Later"))] }
@@ -1105,6 +1129,7 @@ struct BilibiliPhoneVideoPage<Parts: View, Status: View>: View {
     @State private var showsComments = false
     @State private var showsSignIn = false
     @State private var showsMore = false
+    @State private var sharing = false
     @State private var expanded = false
 
     var body: some View {
@@ -1159,6 +1184,13 @@ struct BilibiliPhoneVideoPage<Parts: View, Status: View>: View {
         }
         .sheet(isPresented: $showsSignIn, onDismiss: { Task { await actions.load(bvid) } }) {
             NavigationStack { BilibiliAccountView() }
+        }
+        .sheet(isPresented: $sharing) {
+            if let url = BilibiliAPI.pageURL(bvid: bvid) {
+                ActivityShareSheet(items: [title, url]) { sharing = false }
+                    .presentationDetents([.medium, .large])
+                    .ignoresSafeArea()
+            }
         }
     }
 
@@ -1224,6 +1256,8 @@ struct BilibiliPhoneVideoPage<Parts: View, Status: View>: View {
         .buttonStyle(.plain)
         .disabled(state == nil)
         .confirmationDialog(title, isPresented: $showsMore, titleVisibility: .hidden) {
+            // The video's bilibili.com page through the system's share sheet (#3944): a ShareLink can't be a dialog's button.
+            if BilibiliAPI.pageURL(bvid: bvid) != nil { Button(L10n.text("Share")) { sharing = true } }
             Button(L10n.text("Watch Later")) { Task { await actions.watchLater() } }
             Button(L10n.text("Like, Coin and Favorite")) { Task { await actions.triple() } }
             Button(saved ? L10n.text("Remove from Yingxia Favorites") : L10n.text("Add to Yingxia Favorites"), action: toggleSaved)
@@ -1282,6 +1316,18 @@ struct BilibiliPhoneVideoPage<Parts: View, Status: View>: View {
         .buttonStyle(.plain)
         .accessibilityIdentifier("bilibili.comments")
     }
+}
+
+/// The system's share sheet for `items`, for a Share chosen in a dialog. `done` runs when the viewer shared or cancelled.
+struct ActivityShareSheet: UIViewControllerRepresentable {
+    let items: [Any]
+    let done: () -> Void
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        let controller = UIActivityViewController(activityItems: items, applicationActivities: nil)
+        controller.completionWithItemsHandler = { _, _, _, _ in done() }
+        return controller
+    }
+    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }
 #endif
 
@@ -1375,7 +1421,18 @@ struct BilibiliMacVideoPage<Play: View, Parts: View, Status: View>: View {
         .sheet(isPresented: $showsSignIn, onDismiss: {
             Task { await actions.load(bvid); if let mid = creator?.mid { await maker.load(mid) } }
         }) {
-            NavigationStack { BilibiliAccountView() }.discoverSheetSize(width: 520, height: 640)
+            // A Mac sheet has no swipe-to-dismiss and no close control, and the window's close button is disabled
+            // while a sheet is attached: without this, the sign-in sheet traps the app (#3628).
+            NavigationStack {
+                BilibiliAccountView()
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button(L10n.text("Cancel")) { showsSignIn = false }
+                                .keyboardShortcut(.cancelAction)
+                        }
+                    }
+            }
+            .discoverSheetSize(width: 520, height: 640)
         }
     }
 
@@ -1427,6 +1484,12 @@ struct BilibiliMacVideoPage<Play: View, Parts: View, Status: View>: View {
                 MacPlate(symbol: "arrow.down.circle", caption: L10n.text("Cache"), id: "detail.download", action: download)
                 MacPlateMenu(symbol: saved ? "heart" : "ellipsis", caption: saved ? L10n.text("Saved") : L10n.text("More"), on: saved,
                              title: L10n.text("More"), id: "bilibili.more") {
+                    if let url = BilibiliAPI.pageURL(bvid: bvid) {
+                        ShareLink(item: url, subject: Text(title), preview: SharePreview(title)) {
+                            Label(L10n.text("Share"), systemImage: "square.and.arrow.up")
+                        }
+                        Divider()
+                    }
                     Button { Task { await actions.watchLater() } } label: { Label(L10n.text("Watch Later"), systemImage: "clock") }
                     Button { Task { await actions.triple() } } label: { Label(L10n.text("Like, Coin and Favorite"), systemImage: "sparkles") }
                     Divider()
