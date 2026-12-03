@@ -108,6 +108,7 @@ struct MusicCollectionTile: View {
                             square: true, symbol: collection.kind == .album ? "square.stack" : "music.note.list")
         }
         .cardButton()
+        .contextMenu { MusicCollectionLikeButton(collection: collection) }
         #else
         let link = RouteLink { MusicCollectionView(collection: collection) } label: {
             VStack(alignment: .leading, spacing: 7) {
@@ -125,6 +126,8 @@ struct MusicCollectionTile: View {
         link.buttonStyle(.plain)
             .onHover { hovering = $0 }
             .animation(.easeOut(duration: 0.15), value: hovering)
+            // A right click (a long press on iPhone) likes the whole album or playlist (#720).
+            .contextMenu { MusicCollectionLikeButton(collection: collection) }
         #endif
     }
 
@@ -272,6 +275,10 @@ private struct MusicSongCell: View {
             Divider()
             Button { store.music.playNext([track]) } label: { Label(L10n.text("Play Next"), systemImage: "text.line.first.and.arrowtriangle.forward") }
             Button { store.music.addToUpNext([track]) } label: { Label(L10n.text("Add to Up Next"), systemImage: "text.line.last.and.arrowtriangle.forward") }
+            MusicPlaylistMenu(tracks: [track])
+            MusicArtistMenu(track: track)
+            MusicAlbumMenu(track: track)
+            MusicVideoMenuItem(track: track)
             Divider()
             MusicDownloadMenuItems(tracks: [track])
         }
@@ -322,6 +329,8 @@ private struct MusicPlayingBadge: View {
 struct MusicTrackMenu: View {
     @Environment(Store.self) private var store
     let tracks: [MusicTrack]
+    /// A saved song on a cached page offers to write its file out.
+    var export: (() -> Void)?
     var body: some View {
         Menu {
             if tracks.count == 1, let track = tracks.first {
@@ -330,8 +339,17 @@ struct MusicTrackMenu: View {
             }
             Button { store.music.playNext(tracks) } label: { Label(L10n.text("Play Next"), systemImage: "text.line.first.and.arrowtriangle.forward") }
             Button { store.music.addToUpNext(tracks) } label: { Label(L10n.text("Add to Up Next"), systemImage: "text.line.last.and.arrowtriangle.forward") }
+            MusicPlaylistMenu(tracks: tracks)
+            if tracks.count == 1, let track = tracks.first {
+                MusicArtistMenu(track: track)
+                MusicAlbumMenu(track: track)
+                MusicVideoMenuItem(track: track)
+            }
             Divider()
             MusicDownloadMenuItems(tracks: tracks)
+            if let export {
+                Button(L10n.text("Export"), systemImage: "square.and.arrow.up", action: export)
+            }
         } label: {
             Image(systemName: "ellipsis").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
                 .frame(width: 26, height: 26).contentShape(.rect)
@@ -347,6 +365,8 @@ struct MusicTrackMenu: View {
 struct MusicSongTable: View {
     let tracks: [MusicTrack]
     var numbered = false
+    /// A saved song on a cached page offers to write its file out; nil in the rest of the app.
+    var export: ((MusicTrack) -> Void)?
     let play: (Int) -> Void
     @State private var width: CGFloat = 800
 
@@ -366,7 +386,9 @@ struct MusicSongTable: View {
                 .overlay(alignment: .bottom) { Divider() }
             }
             ForEach(Array(tracks.enumerated()), id: \.offset) { index, track in
-                MusicSongTableRow(index: index, track: track, numbered: numbered, artist: artist, album: album) { play(index) }
+                let exporter = export.map { exporter in { exporter(track) } }
+                MusicSongTableRow(index: index, track: track, numbered: numbered, artist: artist, album: album,
+                                  export: exporter) { play(index) }
             }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
@@ -380,6 +402,8 @@ private struct MusicSongTableRow: View {
     let numbered: Bool
     let artist: CGFloat
     let album: CGFloat
+    /// A saved song on a cached page offers to write its file out.
+    let export: (() -> Void)?
     let action: () -> Void
     @State private var hovering = false
 
@@ -410,7 +434,7 @@ private struct MusicSongTableRow: View {
                 Text(track.album ?? "").lineLimit(1).foregroundStyle(.secondary).frame(width: album, alignment: .leading)
             }
             Text(track.duration.map(MusicTime.text) ?? "").monospacedDigit().foregroundStyle(.secondary).frame(width: 44, alignment: .trailing)
-            MusicTrackMenu(tracks: [track])
+            MusicTrackMenu(tracks: [track], export: export)
         }
         .font(.system(size: 13))
         .padding(.horizontal, 10).padding(.vertical, numbered ? 9 : 6)
@@ -450,10 +474,13 @@ struct MusicCollectionHeader: View {
     @Environment(Store.self) private var store
     let collection: MusicCollection
     let tracks: [MusicTrack]
+    /// Apple Music's cover of the album, when its catalog has it (`MusicLargeArtwork`).
+    var apple: String?
 
     var body: some View {
         HStack(alignment: .bottom, spacing: 28) {
-            MusicArtwork(url: collection.artwork, size: 236, symbol: collection.kind == .album ? "square.stack" : "music.note.list")
+            MusicLargeArtwork(url: collection.artwork, lookup: .album(apple), size: 236,
+                              symbol: collection.kind == .album ? "square.stack" : "music.note.list")
                 .shadow(color: .black.opacity(0.18), radius: 16, y: 8)
             VStack(alignment: .leading, spacing: 4) {
                 Text(collection.title).font(.system(size: 26, weight: .bold)).lineLimit(2)
@@ -476,7 +503,10 @@ struct MusicCollectionHeader: View {
                         Image(systemName: "plus").frame(width: 34, height: 34)
                     }
                     .buttonStyle(MusicHeaderButtonStyle()).help(L10n.text("Add to Up Next")).accessibilityLabel(L10n.text("Add to Up Next"))
+                    .disabled(store.music.isUpNextTail(tracks))
                     MusicDownloadButton(tracks: tracks, collection: collection, side: 34).buttonStyle(MusicHeaderButtonStyle())
+                    MusicCollectionLikeButton(collection: collection, iconOnly: true, side: 34).buttonStyle(MusicHeaderButtonStyle())
+                        .help(L10n.text(store.favorites.contains(collection) ? "Unlike" : "Like"))
                 }
                 .disabled(tracks.isEmpty)
             }

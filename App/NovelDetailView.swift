@@ -29,7 +29,12 @@ struct NovelDetailView: View {
     @State private var macPastHero = false
     #endif
 
-    init(book: NovelBook, alternatives: [NovelBook] = []) {
+    /// Opens the reader where the viewer stopped as soon as the chapters load, once: a Continue Reading widget's tap.
+    private let continuesReading: Bool
+    @State private var continued = false
+
+    init(book: NovelBook, alternatives: [NovelBook] = [], continuesReading: Bool = false) {
+        self.continuesReading = continuesReading
         // A shelf book opens from the source it was last read from.
         let saved = NovelStore.shared.shelfBook(book)?.book
         _book = State(initialValue: saved ?? book)
@@ -67,7 +72,12 @@ struct NovelDetailView: View {
         do {
             let filled = try await NovelBooks.shared.details(book)
             details = filled
-            chapters = try await NovelBooks.shared.chapters(filled, refresh: refresh || entry == nil)
+            // A book already on the shelf used to read only its saved table of contents, so new chapters never
+            // showed until it was removed and re-added (#2742): refresh on open too. Offline, chapters() still
+            // falls back to the saved copy.
+            chapters = try await NovelBooks.shared.chapters(filled, refresh: true)
+            store.syncChapterCount(chapters.count, for: filled)
+            if continuesReading, !continued, reading == nil { continued = true; readOn() }
             #if DEBUG
             if UserDefaults.standard.bool(forKey: "qaNovelRead"), reading == nil { readOn() }
             #endif
@@ -107,13 +117,16 @@ struct NovelDetailView: View {
     private func switchTo(_ other: NovelBook) {
         guard other.id != book.id else { return }
         let old = book
+        // The shelf's copy, found before the page moves on: the guard below used the unfilled book, so a shelf entry
+        // whose author the old source filled in never matched and the switch never ran (#2308).
+        let shelfEntry = entry
         if !alternatives.contains(where: { $0.id == old.id }) { alternatives.insert(old, at: 0) }
         book = other; details = nil; chapters = []; heroCover = nil
         Task {
-            guard store.isOnShelf(old) else { return }
+            guard let shelfEntry else { return }
             // The shelf follows to the new source, its place kept by chapter title.
             if let filled = try? await NovelBooks.shared.details(other), let list = try? await NovelBooks.shared.chapters(filled, refresh: true) {
-                store.switchSource(of: old, to: filled, chapters: list)
+                store.switchSource(of: shelfEntry.book, to: filled, chapters: list)
             }
         }
     }
@@ -596,11 +609,21 @@ struct NovelSourcePicker: View {
     @State private var found: [NovelBook] = []
     @State private var searching = false
     @State private var searched = 0
+    /// Filters the sources already listed, so switching source doesn't mean scrolling the whole list (#4020).
+    @State private var query = ""
     @Environment(\.dismiss) private var dismiss
 
     private var all: [NovelBook] {
         var seen = Set<String>()
-        return ([book] + alternatives + found).filter { seen.insert($0.sourceKey).inserted }
+        let unique = ([book] + alternatives + found).filter { seen.insert($0.sourceKey).inserted }
+        guard !query.isEmpty else { return unique }
+        // The rows show the source's name and the book's author, so match what is on screen as well as
+        // the book's title from that source.
+        return unique.filter { other in
+            store.name(of: other.sourceKey).localizedCaseInsensitiveContains(query)
+                || other.name.localizedCaseInsensitiveContains(query)
+                || other.author.localizedCaseInsensitiveContains(query)
+        }
     }
 
     var body: some View {
@@ -616,12 +639,16 @@ struct NovelSourcePicker: View {
                     }
                     .novelRowButton()
                 }
+                if all.isEmpty && !query.isEmpty {
+                    Text(L10n.text("No Matching Sources")).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .center).padding(.vertical, 24)
+                }
                 HStack(spacing: 12) {
                     if searching {
                         ProgressView().appControlSize(.small)
                         Text(L10n.text("Searched %lld of %lld sources", searched, store.searchable.count)).font(.footnote).foregroundStyle(.secondary).monospacedDigit()
                     } else {
-                        Button { Task { await search() } } label: { Label(L10n.text("Search All Sources"), systemImage: "magnifyingglass") }
+                        Button { Task { await search(refresh: true) } } label: { Label(L10n.text("Search All Sources"), systemImage: "magnifyingglass") }
                             .controlButton()
                             .accessibilityIdentifier("novel.source.search")
                     }
@@ -633,11 +660,18 @@ struct NovelSourcePicker: View {
         }
         .background { Backdrop() }
         .screenTitle(L10n.text("Change Source"))
+        .searchable(text: $query, prompt: L10n.text("Search Sources"))
         .task { if alternatives.count <= 1 { await search() } }
     }
 
-    private func search() async {
+    private func search(refresh: Bool = false) async {
         guard !searching else { return }
+        // Picking an unusable source and reopening the picker re-searched every source (#2971). Reuse what the
+        // last search found for this title; the button still forces a fresh search.
+        if !refresh, let cached = store.sourceAlternatives[book.name] {
+            found = cached
+            return
+        }
         searching = true; searched = 0
         defer { searching = false }
         for await answer in NovelBooks.search(book.name, in: store.searchable) {
@@ -646,6 +680,7 @@ struct NovelSourcePicker: View {
                 found += books.filter { $0.match == book.match || (book.author.isEmpty && NovelBookNameMatch.same($0.name, book.name)) }
             }
         }
+        store.sourceAlternatives[book.name] = found
     }
 }
 
