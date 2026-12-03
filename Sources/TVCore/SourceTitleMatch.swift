@@ -29,7 +29,7 @@ public enum SourceTitleMatch {
 
     /// The work's names (TMDB's and the original), normalized once for every result.
     public struct Wanted: Sendable {
-        let names: Set<String>
+        var names: Set<String>
         let year: Int?
         public init(names: [String], year: Int?) {
             var normalized = Set<String>()
@@ -41,6 +41,15 @@ public enum SourceTitleMatch {
             }
             self.names = normalized
             self.year = year
+        }
+
+        /// A copy also matching these names, or nil when they add nothing new.
+        public func widened(with names: [String]) -> Wanted? {
+            let extra = Wanted(names: names, year: year)
+            guard !extra.names.isSubset(of: self.names) else { return nil }
+            var copy = self
+            copy.names.formUnion(extra.names)
+            return copy
         }
     }
 
@@ -89,5 +98,26 @@ public enum SourceTitleMatch {
             }
         }
         return .unknown
+    }
+}
+
+/// Change Source in the player (#3981): which of another source's episodes is the one playing, so the switch carries on
+/// with the same episode rather than starting the title over.
+public enum SourceSwitch {
+    /// The same number (第3集, EP03, S01E03, 03) where the other copy numbers its episodes; else the same place in its
+    /// first line. A film (one episode on its line) is the other copy's first episode. Nil when the other copy has no
+    /// such episode (fewer episodes so far, say).
+    public static func episode(for current: Episode?, among playing: [Episode], in episodes: [Episode]) -> Episode? {
+        guard let first = episodes.first else { return nil }
+        guard let current else { return first }
+        let line = playing.filter { $0.flag == current.flag }
+        if line.count <= 1 { return first }
+        if let number = TMDBMatch.episodeNumber(current.name) {
+            let numbered = episodes.compactMap { episode in TMDBMatch.episodeNumber(episode.name).map { (episode, $0) } }
+            if !numbered.isEmpty { return numbered.first { $0.1 == number }?.0 }
+        }
+        guard let index = line.firstIndex(where: { $0.id == current.id }) else { return nil }
+        let other = episodes.filter { $0.flag == first.flag }
+        return index < other.count ? other[index] : nil
     }
 }

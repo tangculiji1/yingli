@@ -11,9 +11,50 @@ public struct StyledSubtitleFrame: @unchecked Sendable, Equatable {
     /// The frame it was drawn for, in pixels.
     public let size: CGSize
 
-    public init(image: CGImage?, rect: CGRect, size: CGSize) { self.image = image; self.rect = rect; self.size = size }
+    /// PGS pictures are authored in square pixels, including the space around both lines of a bilingual cue.
+    public let fitsCanvas: Bool
+
+    public init(image: CGImage?, rect: CGRect, size: CGSize, fitsCanvas: Bool = false) {
+        self.image = image; self.rect = rect; self.size = size; self.fitsCanvas = fitsCanvas
+    }
+
+    /// The layer for the whole subtitle canvas. Keep the entire PGS canvas inside the visible video, even in zoom.
+    public func canvasRect(in picture: CGRect, visible: CGRect) -> CGRect {
+        guard fitsCanvas, size.width > 0, size.height > 0 else { return picture }
+        let area = picture.intersection(visible)
+        guard !area.isEmpty else { return .zero }
+        let scale = min(area.width / size.width, area.height / size.height)
+        let width = size.width * scale, height = size.height * scale
+        return CGRect(x: area.midX - width / 2, y: area.midY - height / 2, width: width, height: height)
+    }
+
+    /// Position all objects in a PGS display set together, keeping square pixels when aspect correction is enabled.
+    public func pgsImageRect(in picture: CGRect, visible: CGRect, style: SubtitleStyle) -> CGRect {
+        let area = picture.intersection(visible)
+        guard !area.isEmpty, !rect.isEmpty, size.width > 0, size.height > 0 else { return .zero }
+        let style = style.clamped
+        let canvas = fitsCanvas && !style.correctsPGSAspectRatio ? area : canvasRect(in: picture, visible: visible)
+        let authoredX = canvas.width / size.width
+        let authoredY = fitsCanvas && !style.correctsPGSAspectRatio ? canvas.height / size.height : authoredX
+        let desiredWidth = rect.width * authoredX * style.relativeSize
+        let desiredHeight = rect.height * authoredY * style.relativeSize
+        let fit = min(1, area.width / desiredWidth, area.height / desiredHeight)
+        let width = min(area.width, desiredWidth * fit), height = min(area.height, desiredHeight * fit)
+        let x: CGFloat, y: CGFloat
+        if style.followsSourcePosition {
+            x = canvas.minX + rect.midX * authoredX - width / 2
+            y = canvas.minY + rect.midY * authoredY - height / 2
+        } else {
+            // Match the text overlay: centre across, grow upwards near the bottom and downwards near the top.
+            x = area.minX + area.width * style.x - width / 2
+            y = area.minY + (area.height - height) * style.y
+        }
+        return CGRect(x: min(max(area.minX, x), area.maxX - width),
+                      y: min(max(area.minY, y), area.maxY - height), width: width, height: height)
+    }
+
     public static func == (lhs: StyledSubtitleFrame, rhs: StyledSubtitleFrame) -> Bool {
-        lhs.image === rhs.image && lhs.rect == rhs.rect && lhs.size == rhs.size
+        lhs.image === rhs.image && lhs.rect == rhs.rect && lhs.size == rhs.size && lhs.fitsCanvas == rhs.fitsCanvas
     }
 }
 

@@ -47,7 +47,11 @@ private func signed(_ json: String, by key: Curve25519.Signing.PrivateKey) throw
     let account = try JSONDecoder().decode(Account.self, from: Data(json.utf8))
     #expect(account.displayName == "Ann")
     #expect(account.has("telegram") && account.has("apple"))
+    #expect(account.telegramAvatar?.absoluteString == "https://t.me/i/userpic/320/ann.jpg")
     #expect(account.feedback.points == 23 && account.feedback.issues.first?.status == "adopted")
+    let noUsername = try JSONDecoder().decode(Account.self, from: Data(
+        json.replacingOccurrences(of: #""label":"@ann""#, with: #""label":"Ann""#).utf8))
+    #expect(noUsername.telegramAvatar == nil)
     let signedOut = try JSONDecoder().decode(Account.self, from: Data(json.replacingOccurrences(of: #""entitlement":{"payload":"eyJ2IjoxfQ","signature":"c2ln"}"#, with: #""entitlement":null"#).utf8))
     #expect(signedOut.entitlement == nil)
 }
@@ -75,6 +79,17 @@ private func signed(_ json: String, by key: Curve25519.Signing.PrivateKey) throw
         #"{"total":31,"days":0,"sent":1,"adopted":1,"pullRequests":0,"adjusted":0,"rules":{"daily":1,"sent":1,"sentPerDay":3,"adopted":30,"pullRequest":500}}"#.utf8))
     #expect(older.fixed == 0 && older.rules.fixed == 30 && older.feedbackEarned == 30)
     #expect(Account.Points.Rules.standard.fixed == 50 && Account.Points.Rules.standard.adopted == 100)
+}
+
+@Test func feedbackSummaryCountsFixedBugsWithAdoptedIdeas() throws {
+    // The account page's "sent · adopted" counts what the points page's Feedback Adopted counts: fixed bugs too (#2419).
+    let feedback = try JSONDecoder().decode(Account.Feedback.self, from: Data(
+        #"{"sent":4,"fixed":2,"adopted":1,"declined":1,"points":53,"rewardDays":0,"issues":[]}"#.utf8))
+    #expect(feedback.fixed == 2 && feedback.used == 3)
+    // An account saved before the app read `fixed` still decodes.
+    let older = try JSONDecoder().decode(Account.Feedback.self, from: Data(
+        #"{"sent":3,"adopted":2,"declined":1,"points":23,"rewardDays":0,"issues":[]}"#.utf8))
+    #expect(older.fixed == nil && older.used == 2)
 }
 
 @Test func everyRedeemRefusalHasItsOwnMessage() {

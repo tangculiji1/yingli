@@ -10,9 +10,18 @@ public enum SourceLists {
 public struct SourceGroup: Equatable, Sendable, Identifiable {
     public enum Kind: Equatable, Sendable {
         case pinned, builtIn, subscription(String)
+        /// The viewer's Telegram channels, on their own instead of mixed into Recommended:
+        /// they are added one channel at a time, and read differently from every other source.
+        case telegram
+        /// A group the viewer made (`SourceFolders`), by its id.
+        case folder(String)
         /// The sources the viewer hid, last on the page.
         case hidden
     }
+    /// The id a group made by the viewer has on the page.
+    public static func folderID(_ id: String) -> String { "folder." + id }
+    /// The viewer's group this is, by its `SourceFolder` id.
+    public var folderID: String? { if case .folder(let id) = kind { id } else { nil } }
     public var kind: Kind
     public var title: String
     public var sites: [Site]
@@ -21,13 +30,18 @@ public struct SourceGroup: Equatable, Sendable, Identifiable {
         case .pinned: "pinned"
         case .builtIn: "builtIn"
         case .subscription(let address): address
+        case .telegram: "telegram"
+        case .folder(let id): Self.folderID(id)
         case .hidden: "hidden"
         }
     }
 }
 
 public enum SourceGroups {
-    public static func make(entries: [SubscriptionEntry], documents: [String: Subscription], builtIns: [Site], builtInOrigin: URL, mergedSites: [Site], pinOrder: [Site], userHidden: (Site) -> Bool, includeHidden: Bool, jarURL: URL?) -> [SourceGroup] {
+    /// `folders` are the viewer's own groups (#3670), and `folderKey` a source's key in them: a source in one leaves
+    /// Recommended, Telegram or its subscription's group for it. A pinned source stays pinned.
+    public static func make(entries: [SubscriptionEntry], documents: [String: Subscription], builtIns: [Site], builtInOrigin: URL, mergedSites: [Site], pinOrder: [Site], userHidden: (Site) -> Bool, includeHidden: Bool, jarURL: URL?,
+                            folders: [SourceFolder] = [], folderKey: (Site) -> String = { _ in "" }) -> [SourceGroup] {
         func isPinned(_ site: Site, fallback: URL) -> Bool {
             let origin = site.origin(or: fallback)
             return pinOrder.contains { $0.sourceKey == site.sourceKey && $0.origin(or: fallback) == origin }
@@ -35,14 +49,34 @@ public enum SourceGroups {
         func eligible(_ site: Site) -> Bool {
             !site.hidden && site.canBrowse(jarURL: jarURL) && (includeHidden || !userHidden(site))
         }
+        // Each filed source's group and place in it; the first group wins should two devices disagree.
+        var filing: [String: (folder: Int, rank: Int)] = [:]
+        for (index, folder) in folders.enumerated() {
+            for (rank, key) in folder.keys.enumerated() where filing[key] == nil { filing[key] = (index, rank) }
+        }
+        func filed(_ site: Site) -> Bool { !filing.isEmpty && filing[folderKey(site)] != nil }
         var groups: [SourceGroup] = []
         let pinnedSites = pinOrder.filter(eligible)
         if !pinnedSites.isEmpty { groups.append(SourceGroup(kind: .pinned, title: "Pinned Group", sites: pinnedSites)) }
-        let builtInSites = builtIns.filter { eligible($0) && !isPinned($0, fallback: builtInOrigin) }
+        let telegramSites = builtIns.filter { $0.isTelegram && eligible($0) && !isPinned($0, fallback: builtInOrigin) && !filed($0) }
+        let builtInSites = builtIns.filter { !$0.isTelegram && eligible($0) && !isPinned($0, fallback: builtInOrigin) && !filed($0) }
         if !builtInSites.isEmpty { groups.append(SourceGroup(kind: .builtIn, title: "Recommended", sites: builtInSites)) }
+        if !telegramSites.isEmpty { groups.append(SourceGroup(kind: .telegram, title: "Telegram", sites: telegramSites)) }
+        if !filing.isEmpty {
+            var seen = Set<String>()
+            let candidates = (builtIns + mergedSites.filter { !$0.isBuiltIn }).filter { site in
+                filed(site) && eligible(site) && !isPinned(site, fallback: site.isBuiltIn ? builtInOrigin : site.origin(or: builtInOrigin))
+                    && seen.insert(site.id).inserted
+            }
+            for (index, folder) in folders.enumerated() {
+                let own = candidates.filter { filing[folderKey($0)]?.folder == index }
+                    .sorted { filing[folderKey($0)]!.rank < filing[folderKey($1)]!.rank }
+                if !own.isEmpty { groups.append(SourceGroup(kind: .folder(folder.id), title: folder.name, sites: own)) }
+            }
+        }
         for entry in entries where entry.enabled {
             guard let origin = documents[entry.address]?.origin else { continue }
-            let own = mergedSites.filter { !$0.isBuiltIn && $0.provenance?.origin == origin && !isPinned($0, fallback: origin) && eligible($0) }
+            let own = mergedSites.filter { !$0.isBuiltIn && $0.provenance?.origin == origin && !isPinned($0, fallback: origin) && eligible($0) && !filed($0) }
             let arranged = SourceStrategy.arrange(own, where: { _ in true })
             if !arranged.isEmpty { groups.append(SourceGroup(kind: .subscription(entry.address), title: entry.title, sites: arranged)) }
         }
@@ -55,7 +89,8 @@ public enum SourceGroups {
     }
 
     /// The Watch Now source row. Pinned and built-in sources keep the order they were given.
-    /// Every other source follows the sources page: one subscription after another, in that page's order.
+    /// Telegram channels follow the sources page's Telegram group, and every other source follows
+    /// the sources page: one subscription after another, in that page's order.
     /// Hidden sources stay in their group on the sources page and do not join this row.
     public static func homeRow(pinned: [Site], builtIn: [Site], groups: [SourceGroup]) -> [Site] {
         let placed = Set((pinned + builtIn).map(\.id))
