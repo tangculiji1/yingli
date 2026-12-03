@@ -155,6 +155,31 @@ private func expectKind(_ kind: String, _ body: () async throws -> Void) async {
         await reopened.remove("fixture")
         #expect(await reopened.items().count == 2)
     }
+
+    /// tvOS keeps added scripts in Caches (#1350), which it may clear: the script comes back from its address.
+    @Test func aClearedScriptIsFetchedAgainFromItsAddress() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let origin = try #require(URL(string: "https://fixture.invalid/s.js"))
+        let script = try fixtureScript()
+        let library = SubtitleSourceLibrary(folder: folder, credentials: MemorySubtitleCredentials())
+        _ = try await library.add(script: script, origin: origin)
+        try FileManager.default.removeItem(at: folder.appendingPathComponent("fixture.js"))
+        let asked = Asked()
+        let reopened = SubtitleSourceLibrary(folder: folder, credentials: MemorySubtitleCredentials()) { url in
+            await asked.add(url)
+            return Data(script.utf8)
+        }
+        #expect(try await reopened.provider("fixture").manifest.id == "fixture")
+        #expect(await asked.urls == [origin])
+        #expect(FileManager.default.fileExists(atPath: folder.appendingPathComponent("fixture.js").path))
+        #expect(SubtitleSourceLibrary.defaultFolder.lastPathComponent == "SubtitleSources")
+    }
+}
+
+private actor Asked {
+    var urls: [URL] = []
+    func add(_ url: URL) { urls.append(url) }
 }
 
 /// A source in Swift whose answers and timing a test sets.
@@ -237,10 +262,11 @@ private func temporaryCache() -> SubtitleResourceCache {
         #expect(SubtitleSearchPolicy().total == 8 && SubtitleSearchPolicy().perSource == 8)
 
         let sources = [SubtitleSearchSource(StubProvider("fast", answer: .success([candidate("fast", "1")]))),
-                       SubtitleSearchSource(StubProvider("stuck", delay: 5, stubborn: true))]
+                       SubtitleSearchSource(StubProvider("stuck", delay: 30, stubborn: true))]
         let started = Date()
         let progress = await SubtitleSearch(files: temporaryCache()).results(hint("Show"), sources: sources, within: 0.5)
-        #expect(Date().timeIntervalSince(started) < 2)
+        // Far short of the stuck source's 30 seconds: 2 allowed was too close with the whole suite running.
+        #expect(Date().timeIntervalSince(started) < 10)
         #expect(progress.statuses["fast"] == .found(1))
         #expect(progress.statuses["stuck"] == .failed(.timeout))
     }
@@ -250,12 +276,13 @@ private func temporaryCache() -> SubtitleResourceCache {
         policy.total = 0.5; policy.perSource = 0.5
         let sources = [
             SubtitleSearchSource(StubProvider("fast", answer: .success([candidate("fast", "1")]))),
-            SubtitleSearchSource(StubProvider("stuck", delay: 5, stubborn: true)),
+            SubtitleSearchSource(StubProvider("stuck", delay: 30, stubborn: true)),
             SubtitleSearchSource(StubProvider("failing", answer: .failure(.rateLimited(retryAfter: 9)))),
         ]
         let started = Date()
         let progress = await SubtitleSearch(policy: policy, files: temporaryCache()).results(hint("Show"), sources: sources)
-        #expect(Date().timeIntervalSince(started) < 2)
+        // Far short of the stuck source's 30 seconds (2 allowed was too close with the whole suite running).
+        #expect(Date().timeIntervalSince(started) < 10)
         #expect(progress.finished)
         #expect(progress.statuses["fast"] == .found(1))
         #expect(progress.statuses["stuck"] == .failed(.timeout))

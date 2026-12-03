@@ -67,7 +67,7 @@ final class LibraryUITests: XCTestCase {
     }
     @MainActor private func options(_ app: XCUIApplication) {
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.3)).tap()
-        app.buttons["player.catalogOptions"].tap()
+        app.buttons["player.options"].tap()
     }
     @MainActor private func close(_ app: XCUIApplication) {
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.3)).tap()
@@ -145,6 +145,29 @@ final class LibraryUITests: XCTestCase {
         app.buttons["source.pin.qa-standard"].tap(); app.terminate()
         app = launch("home", page: nil)
         XCTAssertFalse(app.buttons["home.pinned.qa-standard"].waitForExistence(timeout: 5))
+    }
+    /// Change Source in the player lists the other sources with the title and plays the chosen one in the same player,
+    /// from the same place (#3981), where it used to close the player for Search's results.
+    @MainActor func testChangeSourcePlaysTheOtherSourceInTheSamePlayer() {
+        continueAfterFailure = false
+        let app = launch(extra: ["-qaResetHistory", "1", "-qaResetPlayerSettings", "1", "-qaStartAt", "35"])
+        let position = app.staticTexts["player.qa.position"]
+        wait(position, "value.doubleValue >= %@.doubleValue", "35")
+        options(app)
+        // A menu item keeps its label, not its identifier.
+        app.buttons["换源"].firstMatch.tap()
+        let option = app.buttons["player.sources.option"].firstMatch
+        XCTAssertTrue(option.waitForExistence(timeout: 30), "No other source was listed")
+        XCTAssertTrue(option.label.contains("慢速加载"), "Unexpected source: \(option.label)")
+        let list = XCTAttachment(screenshot: app.screenshot()); list.name = "sources"; list.lifetime = .keepAlways; add(list)
+        option.tap()
+        // The sheet closes once the other source plays, and the player is still there, past where it was.
+        expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: option)
+        waitForExpectations(timeout: 30)
+        XCTAssertTrue(app.buttons["player.close"].exists || position.exists)
+        wait(position, "value.doubleValue >= %@.doubleValue", "38")
+        let after = XCTAttachment(screenshot: app.screenshot()); after.name = "switched"; after.lifetime = .keepAlways; add(after)
+        XCTAssertEqual(app.alerts.count, 0)
     }
     @MainActor func testHistoryResumesAtSavedPosition() {
         continueAfterFailure = false

@@ -104,6 +104,183 @@ final class TVNavigationUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["Can't play this right now"].exists, "The stream failed before Back was pressed")
     }
 
+    /// Back with the picture bare closes the player at once while Press Back Twice to Stop is off. The player answers
+    /// AVKit's question before it closes, and closes itself: AVKit's own close left it on screen.
+    func testBackClosesThePlayingPicture() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-qaSection", "home", "-qaPlayURL", "http://127.0.0.1:8776/clip.mp4", "-qaIsolatedData", "1",
+                               "-tv.backTwiceToStop", "NO", "-qaPlaybackProbe", "YES", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        let waiting = app.descendants(matching: .any)["player.waiting"]
+        let player = app.descendants(matching: .any)["player.qa.position"]
+        _ = waiting.waitForExistence(timeout: 15)
+        for _ in 0..<30 where waiting.exists { sleep(1) }
+        sleep(6)
+        XCTAssertTrue(player.exists, "The player is not open")
+        XCUIRemote.shared.press(.menu)
+        sleep(3)
+        XCTAssertFalse(app.descendants(matching: .any)["player.backAgain"].exists)
+        XCTAssertFalse(player.exists, "Back did not close the player")
+        XCTAssertEqual(app.state, .runningForeground, "Back left the app")
+    }
+
+    /// Press Back Twice to Stop (#1907, #2456): with the picture bare, the first Back only says so; a Back that hides
+    /// the transport bar does just that; a second Back soon after the first closes the player.
+    func testBackTwiceToStopKeepsTheFirstBack() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-qaSection", "home", "-qaPlayURL", "http://127.0.0.1:8776/clip.mp4", "-qaIsolatedData", "1",
+                               "-tv.backTwiceToStop", "YES", "-qaPlaybackProbe", "YES", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        let remote = XCUIRemote.shared
+        func snap(_ name: String) { let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = name; shot.lifetime = .keepAlways; add(shot) }
+        let waiting = app.descendants(matching: .any)["player.waiting"]
+        let hint = app.descendants(matching: .any)["player.backAgain"]
+        // In the player only (`-qaPlaybackProbe`): gone once it closes.
+        let player = app.descendants(matching: .any)["player.qa.position"]
+        _ = waiting.waitForExistence(timeout: 15)
+        for _ in 0..<30 where waiting.exists { sleep(1) }
+        // The transport bar shows as the picture starts; let it go.
+        sleep(6)
+        snap("before-back")
+        XCTAssertTrue(player.exists, "The player is not open")
+        remote.press(.menu)
+        let said = hint.waitForExistence(timeout: 2)
+        snap("first-back")
+        XCTAssertTrue(said, "The first Back did not say a second one stops (player open: \(player.exists))")
+        XCTAssertTrue(player.exists, "The first Back closed the player")
+        // Past the window, the next Back only says it again.
+        sleep(4)
+        XCTAssertFalse(hint.exists, "The note stayed")
+        // With the transport bar up, Back hides it and nothing more.
+        remote.press(.select); sleep(2)
+        remote.press(.menu); sleep(1)
+        snap("bar-back")
+        XCTAssertFalse(hint.exists, "Back that hid the transport bar was held as a first Back")
+        XCTAssertTrue(player.exists, "Back that hid the transport bar closed the player")
+        sleep(3)
+        remote.press(.menu)
+        XCTAssertTrue(hint.waitForExistence(timeout: 2), "Back after the window did not say so again")
+        remote.press(.menu); sleep(3)
+        snap("second-back")
+        XCTAssertFalse(hint.exists)
+        XCTAssertEqual(app.state, .runningForeground, "Back left the app")
+        XCTAssertFalse(player.exists, "The second Back did not close the player")
+    }
+
+    /// Subtitle Files lists files only; it says where the video's own subtitles are, which people looked for here (#1524).
+    func testSubtitleFilesSaysWhereTheVideosOwnSubtitlesAre() throws {
+        let app = XCUIApplication()
+        // A stream with subtitle tracks of its own, served on port 8777 (an HLS stream from the remuxer, say); the plain QA
+        // clip has none, and then there is no note.
+        let stream = "http://127.0.0.1:8777/master.m3u8"
+        guard (try? Data(contentsOf: URL(string: stream)!)) != nil else { throw XCTSkip("Serve a stream with subtitle tracks at \(stream)") }
+        app.launchArguments = ["-qaSection", "home", "-qaPlayURL", stream, "-qaIsolatedData", "1",
+                               "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        let remote = XCUIRemote.shared
+        let focused = app.descendants(matching: .any).matching(NSPredicate(format: "hasFocus == true")).firstMatch
+        func focus() -> String { focused.exists ? focused.label : "none" }
+        func snap(_ name: String) { let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = name; shot.lifetime = .keepAlways; add(shot) }
+        let waiting = app.descendants(matching: .any)["player.waiting"]
+        _ = waiting.waitForExistence(timeout: 15)
+        for _ in 0..<30 where waiting.exists { sleep(1) }
+        sleep(2)
+        // The bar's buttons are above the timeline: Up reaches them, Right walks along them.
+        remote.press(.up); sleep(2)
+        var trail = [focus()]
+        for _ in 0..<12 where !focus().hasPrefix("Subtitle Files") { remote.press(.right); sleep(1); trail.append(focus()) }
+        snap("bar")
+        XCTAssertTrue(focus().hasPrefix("Subtitle Files"), "Subtitle Files was not reached: \(trail)")
+        remote.press(.select); sleep(2)
+        snap("subtitle-files")
+        let note = "The video's own subtitles are under the speech bubble button."
+        XCTAssertTrue(app.descendants(matching: .any)[note].exists || app.staticTexts.containing(NSPredicate(format: "label == %@", note)).count > 0,
+                      "The note is missing")
+    }
+
+    /// Subtitle Style in the transport bar changes the look on the playing video (#3734, #3560): it used to open
+    /// Settings' editor over the player, which took the player off screen, so the video stopped and loaded again.
+    func testSubtitleStyleChangesWithoutReloading() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-qaSection", "home", "-qaPlayURL", "http://127.0.0.1:8776/clip.mp4", "-qaIsolatedData", "1",
+                               "-autoPlayNextEpisode", "NO", "-qaPlaybackProbe", "YES", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        let remote = XCUIRemote.shared
+        let focused = app.descendants(matching: .any).matching(NSPredicate(format: "hasFocus == true")).firstMatch
+        func focus() -> String { focused.exists ? focused.label : "none" }
+        func snap(_ name: String) { let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = name; shot.lifetime = .keepAlways; add(shot) }
+        let waiting = app.descendants(matching: .any)["player.waiting"]
+        let player = app.descendants(matching: .any)["player.qa.position"]
+        _ = waiting.waitForExistence(timeout: 15)
+        for _ in 0..<30 where waiting.exists { sleep(1) }
+        sleep(1)
+        remote.press(.up); sleep(2)
+        var trail = [focus()]
+        for _ in 0..<16 where !focus().hasPrefix("Subtitle Style") { remote.press(.right); sleep(1); trail.append(focus()) }
+        snap("bar")
+        XCTAssertTrue(focus().hasPrefix("Subtitle Style"), "Subtitle Style was not reached: \(trail)")
+        remote.press(.select); sleep(2)
+        snap("menu")
+        trail = [focus()]
+        for _ in 0..<6 where !focus().hasPrefix("Size") { remote.press(.down); sleep(1); trail.append(focus()) }
+        XCTAssertTrue(focus().hasPrefix("Size"), "Size was not reached: \(trail)")
+        remote.press(.select); sleep(2)
+        trail = [focus()]
+        for _ in 0..<10 where !focus().hasPrefix("160%") { remote.press(.down); sleep(1); trail.append(focus()) }
+        snap("sizes")
+        XCTAssertTrue(focus().hasPrefix("160%"), "160% was not reached: \(trail)")
+        let before = Double(player.value as? String ?? "") ?? -1
+        remote.press(.select)
+        // The player stays: no waiting screen, and the position keeps going on from where it was.
+        var reloaded = false
+        for _ in 0..<6 { if waiting.exists || !player.exists { reloaded = true }; sleep(1) }
+        snap("after")
+        let after = Double(player.value as? String ?? "") ?? -1
+        XCTAssertFalse(reloaded, "The video loaded again")
+        XCTAssertGreaterThan(after, before, "Playback did not go on (\(before) -> \(after))")
+        XCTAssertEqual(app.state, .runningForeground)
+    }
+
+    /// A danmaku server's page with two or more servers: the remote reaches Move to Top, Move Up and Remove (#3644,
+    /// #3973). The whole page used to be one focusable view around its rows, so none of them could be selected.
+    func testDanmakuServerPageRowsTakeFocus() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-qaSection", "settings", "-qaPage", "danmaku-style", "-qaIsolatedData", "1",
+                               "-danmakuServers", "(\"https://one.example\", \"https://two.example\", \"https://three.example\")",
+                               "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        let remote = XCUIRemote.shared
+        let focused = app.descendants(matching: .any).matching(NSPredicate(format: "hasFocus == true")).firstMatch
+        func focus() -> String { focused.exists ? focused.label : "none" }
+        func snap(_ name: String) { let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = name; shot.lifetime = .keepAlways; add(shot) }
+        sleep(4)
+        // A notice about a newer version can cover the page at launch, with its OK in focus.
+        if app.buttons["OK"].exists { remote.press(.select); sleep(2) }
+        var trail = [focus()]
+        for _ in 0..<30 where !focus().hasPrefix("Danmaku Servers") { remote.press(.down); sleep(1); trail.append(focus()) }
+        XCTAssertTrue(focus().hasPrefix("Danmaku Servers"), "Danmaku Servers was not reached: \(trail)")
+        remote.press(.select); sleep(2)
+        trail = [focus()]
+        for _ in 0..<8 where !focus().contains("three.example") { remote.press(.down); sleep(1); trail.append(focus()) }
+        snap("servers")
+        XCTAssertTrue(focus().contains("three.example"), "The third server was not reached: \(trail)")
+        remote.press(.select); sleep(2)
+        let first = focus()
+        snap("server page")
+        XCTAssertTrue(first.hasPrefix("Move to Top"), "Focus is not on Move to Top: \(first)")
+        remote.press(.down); sleep(1)
+        let second = focus()
+        remote.press(.down); sleep(1)
+        let third = focus()
+        snap("remove focused")
+        XCTAssertTrue(second.hasPrefix("Move Up"), "Down from Move to Top did not reach Move Up: \(second)")
+        XCTAssertTrue(third.hasPrefix("Remove"), "Down from Move Up did not reach Remove: \(third)")
+        // Back still goes back, not out of the app.
+        remote.press(.menu); sleep(2)
+        XCTAssertEqual(app.state, .runningForeground)
+        XCTAssertTrue(focus().contains("three.example"), "Back did not return to the servers: \(focus())")
+    }
+
     /// A source page searches from the remote: the search keyboard has no return key, so a Search
     /// button below it runs the query that was typed, and typing alone does not search.
     func testSourcePageSearchesWithTheSearchButton() throws {
@@ -380,6 +557,47 @@ final class TVNavigationUITests: XCTestCase {
                       "Up from the show did not reach the sort buttons: \(focused.label)")
         remote.press(.up); sleep(1)
         XCTAssertTrue(focused.label.hasPrefix("Storage"), "Up from the sort buttons did not reach the storage card: \(focused.label)")
+    }
+
+    /// Delete All on Apple TV asks for a second press instead of a dialog, which hangs a pushed tvOS page (#272). Moving
+    /// off the button takes the question back; the second press empties the cache (#1704).
+    func testDeleteAllAsksForASecondPress() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-qaSection", "downloads", "-qaIsolatedData", "1", "-qaDownload", "qa-downloads:1:1",
+                               "-qaSubscription", "http://127.0.0.1:8776/downloads-config.json",
+                               "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        let remote = XCUIRemote.shared
+        if app.buttons["OK"].waitForExistence(timeout: 20) { remote.press(.select); sleep(2) }
+        let card = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Play '")).firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 60), "The episode was never cached")
+        sleep(3)
+        let deleteAll = app.buttons["downloads.deleteAll"]
+        let focused = app.descendants(matching: .any).matching(NSPredicate(format: "hasFocus == true")).firstMatch
+        remote.press(.right); sleep(1)
+        for _ in 0..<4 where !card.hasFocus { remote.press(.down); usleep(800_000) }
+        XCTAssertTrue(card.hasFocus, "Down never reached the cached show")
+        // Up to the header's buttons, then right to Delete All, the last of them.
+        remote.press(.up); sleep(1)
+        var trail: [String] = []
+        for _ in 0..<4 where !deleteAll.hasFocus {
+            trail.append(focused.exists ? focused.label : "-")
+            remote.press(.right); usleep(800_000)
+        }
+        XCTAssertTrue(deleteAll.hasFocus, "Right along the header never reached Delete All; focus went \(trail.joined(separator: " > "))")
+        XCTAssertEqual(deleteAll.label, "Delete All")
+        remote.press(.select); sleep(1)
+        XCTAssertEqual(deleteAll.label, "Press Again to Delete All", "The first press did not ask again")
+        XCTAssertTrue(card.exists, "The first press already deleted the show")
+        let asking = XCTAttachment(screenshot: app.screenshot()); asking.lifetime = .keepAlways; add(asking)
+        remote.press(.left); sleep(1)
+        remote.press(.right); sleep(1)
+        XCTAssertTrue(deleteAll.hasFocus, "Right did not come back to Delete All")
+        XCTAssertEqual(deleteAll.label, "Delete All", "Moving off the button did not take the question back")
+        remote.press(.select); sleep(1)
+        remote.press(.select); sleep(3)
+        let shot = XCTAttachment(screenshot: app.screenshot()); shot.lifetime = .keepAlways; add(shot)
+        XCTAssertFalse(card.exists, "The second press did not delete the cached show")
     }
 
     /// Up from anywhere in Global Search's results reaches the search field beside the sidebar button. The field was

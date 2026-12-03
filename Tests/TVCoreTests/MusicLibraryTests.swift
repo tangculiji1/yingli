@@ -33,6 +33,42 @@ private func song(_ title: String, _ id: String, duration: Double = 200) -> Musi
     #expect(MusicLyrics.parse("[ti:x]\n[00:01.00]", platform: .qq) == nil)
 }
 
+@Test func lyricsExposePlainTextForNowPlaying() throws {
+    let synced = try #require(MusicLyrics.parse(
+        "[00:01.00]第一句\n[00:02.00]第二句",
+        translation: "[00:01.00]First line",
+        platform: .qq
+    ))
+    #expect(synced.plainText == "第一句\n第二句")
+
+    let unsynced = try #require(MusicLyrics.parse("只有文字\n第二行", platform: .netease))
+    #expect(unsynced.plainText == "只有文字\n第二行")
+}
+
+// #3838: lyrics read in the script the interface language shows, as the novel reader (#1007) and
+// subtitles (#2725) convert them.
+@Test func lyricsConvertToTheInterfaceLanguageScript() throws {
+    let simplified = try #require(MusicLyrics.parse(
+        "[00:01.00]故事的小黄花\n[00:02.00]头发的芬芳",
+        translation: "[00:01.00]發", platform: .qq))
+    let traditional = simplified.written(in: MusicLyrics.script(forAppLanguage: "zh-Hant"))
+    #expect(traditional.lines.map(\.text) == ["故事的小黃花", "頭髮的芬芳"])
+    #expect(traditional.lines.first?.translation == "發")
+    // Timing and syncedness survive; only the characters change.
+    #expect(traditional.synced == simplified.synced && traditional.lines.map(\.time) == simplified.lines.map(\.time))
+
+    let fromTraditional = try #require(MusicLyrics.parse("[00:01.00]頭髮", platform: .netease))
+    #expect(fromTraditional.written(in: MusicLyrics.script(forAppLanguage: "zh-Hans")).lines.map(\.text) == ["头发"])
+
+    // English and Japanese show the lines as the catalog served them.
+    #expect(simplified.written(in: MusicLyrics.script(forAppLanguage: "en")) == simplified)
+    #expect(simplified.written(in: MusicLyrics.script(forAppLanguage: "ja")) == simplified)
+    // Lines without a character the transform touches pass through untouched.
+    let latin = try #require(MusicLyrics.parse("[00:01.00]Love Story", platform: .qq))
+    #expect(latin.written(in: MusicLyrics.script(forAppLanguage: "zh-Hant")) == latin)
+    #expect(MusicLyrics.script(forAppLanguage: "zh-Hant") == .traditional && MusicLyrics.script(forAppLanguage: "ko") == .original)
+}
+
 @Test func catalogLyricsAnswersParse() throws {
     let qq = try #require(QQMusicCatalog.parseLyrics(try json(#"{"retcode":0,"code":0,"lyric":"[00:01.00]Don&apos;t stop","trans":""}"#)))
     #expect(qq.lines.first?.text == "Don't stop" && qq.platform == .qq)
@@ -111,6 +147,19 @@ private struct FakeLyrics: MusicLyricsSource {
     #expect(MusicQueue(tracks: tracks, start: 99).current == tracks[3])
 }
 
+/// #1896: adding the playlist that plays, or the one just added, to Up Next again adds nothing; other lists, the same
+/// list after other songs, and a single song again still go in.
+@Test func upNextSkipsTheListThatAlreadyEndsTheQueue() {
+    let list = (1...3).map { song("S\($0)", "\($0)") }
+    let other = (4...5).map { song("S\($0)", "\($0)") }
+    #expect(MusicQueue.ends(list, with: list))
+    #expect(MusicQueue.ends(other + list, with: list))
+    #expect(!MusicQueue.ends(list + other, with: list))
+    #expect(!MusicQueue.ends(list, with: other))
+    #expect(!MusicQueue.ends(list, with: [list[2]]))
+    #expect(!MusicQueue.ends([list[2]], with: list))
+}
+
 @MainActor @Test func historyAndResumePointSurviveRelaunch() throws {
     let file = FileManager.default.temporaryDirectory.appending(path: "music-library-\(UUID().uuidString).json")
     defer { try? FileManager.default.removeItem(at: file) }
@@ -138,6 +187,33 @@ private struct FakeLyrics: MusicLyricsSource {
     #expect(reopened.history.isEmpty && reopened.resumePoint == nil)
     reopened.flush()
     #expect(MusicLibrary(file: file).resumePoint == nil)
+}
+
+@MainActor @Test func shuffleStateSurvivesRelaunch() throws {
+    let file = FileManager.default.temporaryDirectory.appending(path: "music-library-\(UUID().uuidString).json")
+    defer { try? FileManager.default.removeItem(at: file) }
+    let library = MusicLibrary(file: file)
+    let a = song("A", "a"), b = song("B", "b"), c = song("C", "c")
+    // Playing shuffled: the queue is [b, c, a] while the original order was [a, b, c] (#1728).
+    let point = MusicResumePoint(queue: MusicQueue(tracks: [b, c, a], start: 0, source: "Album"), position: 12.5, savedAt: Date(timeIntervalSince1970: 4), shuffled: true, unshuffled: [a, b, c])
+    library.saveResumePoint(point)
+    library.flush()
+    let reopened = MusicLibrary(file: file)
+    #expect(reopened.resumePoint == point)
+    #expect(reopened.resumePoint?.shuffled == true && reopened.resumePoint?.unshuffled == [a, b, c])
+    #expect(reopened.resumePoint?.queue.current == b)
+}
+
+@Test func resumePointWithoutShuffleDecodesAsNotShuffled() throws {
+    // Points saved before #1728 have no `shuffled`/`unshuffled` keys; they must still load.
+    let a = song("A", "a"), b = song("B", "b")
+    let point = MusicResumePoint(queue: MusicQueue(tracks: [b, a], start: 0, source: "Album"), position: 10, savedAt: Date(timeIntervalSince1970: 4), shuffled: true, unshuffled: [a, b])
+    let data = try JSONEncoder().encode(point)
+    var json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    json.removeValue(forKey: "shuffled"); json.removeValue(forKey: "unshuffled")
+    let decoded = try JSONDecoder().decode(MusicResumePoint.self, from: JSONSerialization.data(withJSONObject: json))
+    #expect(decoded.shuffled == false && decoded.unshuffled == nil)
+    #expect(decoded.queue == point.queue && decoded.position == point.position)
 }
 
 private struct FakeCollections: MusicCatalogSource, MusicCollectionSource {
@@ -310,4 +386,62 @@ private struct PagedSongs: MusicCatalogSource {
     #expect(!last.skipsAfterFailure(.noResource, consecutive: 3, channelsAsked: true, wraps: true))
     #expect(!MusicQueue(tracks: [tracks[0]]).skipsAfterFailure(consecutive: 0, wraps: true))
     #expect(MusicRepeatMode.off.next == .all && MusicRepeatMode.all.next == .one && MusicRepeatMode.one.next == .off)
+}
+
+// MARK: - Searching Liked Songs (#1854)
+
+@Test func likedSongsMatchEveryWordInTheTitleArtistsOrAlbum() {
+    let song = MusicTrack(platform: .qq, songID: "1", title: "晴天", artists: ["周杰伦", "Guest"], album: "叶惠美")
+    #expect(song.matches("晴天"))
+    #expect(song.matches("周杰伦 晴天"))
+    #expect(song.matches("guest"))
+    #expect(song.matches("叶惠美"))
+    #expect(song.matches("  "))
+    #expect(!song.matches("晴天 稻香"))
+    let latin = MusicTrack(platform: .netease, songID: "2", title: "Bohemian Rhapsody", artists: ["Queen"])
+    #expect(latin.matches("QUEEN rhap"))
+    #expect(latin.matches("Ｑｕｅｅｎ"))
+}
+
+@Test func aStallAtTheVeryEndCountsAsTheEnd() {
+    #expect(MusicQueue.isAtEnd(position: 189.9, duration: 190.4))
+    #expect(MusicQueue.isAtEnd(position: 191, duration: 190.4))
+    #expect(!MusicQueue.isAtEnd(position: 120, duration: 190.4))
+    #expect(!MusicQueue.isAtEnd(position: 0, duration: nil))
+    #expect(!MusicQueue.isAtEnd(position: 1, duration: 1.5))
+    #expect(!MusicQueue.isAtEnd(position: .nan, duration: 190))
+}
+
+/// A cover found for a song while it plays (#3865) replaces every queued copy of it, and nothing else moves.
+@Test func widenReplacesTheQueuedCopiesOfASong() {
+    let a = MusicTrack(platform: .qq, songID: "a", title: "A", artists: ["X"])
+    let b = MusicTrack(platform: .qq, songID: "b", title: "B", artists: ["X"])
+    var queue = MusicQueue(tracks: [a, b, a], start: 1)
+    var wider = a
+    wider.artwork = URL(string: "https://y.gtimg.cn/music/photo_new/T002R300x300M000x.jpg")
+    wider.ids[.netease] = "1"
+    let changed = queue.widen(wider)
+    #expect(changed)
+    #expect(queue.tracks == [wider, b, wider])
+    #expect(queue.index == 1)
+    let again = queue.widen(wider)
+    #expect(!again)
+}
+
+/// "Previous" restarts a song that has played a few seconds, but turns a book back a chapter wherever in it the listener
+/// is (#3848); the first item of a queue starts again either way.
+@Test func previousTurnsBackAChapterButRestartsASong() {
+    func chapter(_ id: String) -> MusicTrack {
+        MusicTrack(source: PlaybackHistoryContext(origin: URL(string: "https://s.example")!, sourceKey: "k", sourceName: "Books", videoID: "v",
+                                                  videoName: "Book", episodeID: id, episodeName: "Chapter " + id, episodeFlag: "f"), address: "v:" + id)
+    }
+    let book = MusicQueue(tracks: [chapter("1"), chapter("2")], start: 1)
+    #expect(!book.restartsOnPrevious(at: 504))
+    #expect(!book.restartsOnPrevious(at: 1))
+    #expect(MusicQueue(tracks: [chapter("1"), chapter("2")], start: 0).restartsOnPrevious(at: 504))
+
+    let songs = MusicQueue(tracks: [MusicTrack(platform: .qq, songID: "a", title: "A", artists: ["X"]),
+                                    MusicTrack(platform: .qq, songID: "b", title: "B", artists: ["X"])], start: 1)
+    #expect(songs.restartsOnPrevious(at: MusicQueue.restartThreshold + 1))
+    #expect(!songs.restartsOnPrevious(at: 1))
 }
