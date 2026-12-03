@@ -20,6 +20,9 @@ public actor EmbeddedNodeHost {
     private let session: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 150
+        // Every call goes to the one loopback host. The default six connections per host would queue Global Search's
+        // wider Node lane (`GlobalSearch.nodeSearchWidth`) together with the page's own detail or play calls.
+        configuration.httpMaximumConnectionsPerHost = 16
         configuration.connectionProxyDictionary = [:]
         return URLSession(configuration: configuration)
     }()
@@ -42,7 +45,7 @@ public actor EmbeddedNodeHost {
             "bundle": .string(bundle.path), "api": .string(bundleURL.absoluteString),
             "profile": .string(root.appendingPathComponent("Profiles/" + key).path),
             // Saved Quark/UC/Baidu sign-ins, which bundles with a config center take as their own.
-            "cloudAccounts": .string(CloudDriveAccounts.fileURL.path),
+            "cloudAccounts": .string(CloudDriveAccounts.pluginFileURL.path),
             "proxy": Self.systemProxy(), "params": .object(params.mapValues(JSONValue.string)),
         ]
         let body = try JSONEncoder().encode(input)
@@ -91,6 +94,16 @@ public actor EmbeddedNodeHost {
               let address = envelope["result"]?.string, let moved = URL(string: address), moved.port != url.port else { return nil }
         Diagnostics.shared.record(.info, "node.start", "media proxy moved from port \(url.port ?? 0) to \(moved.port ?? 0)")
         return moved
+    }
+
+    /// Ends the bundle behind a media proxy address when it has run for `age` or longer, so that its next call starts it
+    /// afresh without the drive links it kept (`CatPawOpen.forgetLinks`). True when it was ended.
+    public func restart(behind url: URL, olderThan age: TimeInterval) async -> Bool {
+        guard Self.available, let control = try? await start(),
+              let body = try? JSONEncoder().encode(["restartBehind": JSONValue.string(url.absoluteString), "olderThan": .number(age * 1000)]),
+              let answer = try? await send(body, to: control),
+              let envelope = try? JSONDecoder().decode([String: JSONValue].self, from: answer) else { return false }
+        return envelope["result"] == .bool(true)
     }
 
     private func send(_ body: Data, to control: Control) async throws -> Data {
@@ -147,9 +160,9 @@ public actor EmbeddedNodeHost {
         return Control(error: L10n.text("The CatPawOpen runtime stopped. Quit and reopen the app to use these sources."))
     }
 
-    /// The HTTP proxy set in Settings > Wi-Fi, which Node's own sockets would bypass. A proxy set by a PAC file
-    /// isn't followed; a VPN-style proxy app needs nothing, since iOS routes Node's sockets through it.
-    private static func systemProxy() -> JSONValue {
+    /// The HTTP proxy set in Settings > Wi-Fi, which Node's and Python's own sockets would bypass. A proxy set by a PAC
+    /// file isn't followed; a VPN-style proxy app needs nothing, since iOS routes their sockets through it.
+    static func systemProxy() -> JSONValue {
         guard let settings = CFNetworkCopySystemProxySettings()?.takeRetainedValue() as? [String: Any] else { return .null }
         for scheme in ["HTTPS", "HTTP"] {
             guard settings[scheme + "Enable"] as? Int == 1, let host = settings[scheme + "Proxy"] as? String, !host.isEmpty,

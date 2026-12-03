@@ -20,10 +20,16 @@ public actor LocalJarHost {
     private final class Entry {
         let task: Task<LocalJarProcess, Error>
         let sourceKey: String
+        let catPawOpen: Bool
+        let created = Date()
+        /// The ports of the media proxy addresses a CatPawOpen bundle's plays answered.
+        var proxyPorts: Set<Int> = []
         var ready = false
         var lastUse = Date()
         var active = 0
-        init(_ task: Task<LocalJarProcess, Error>, sourceKey: String) { self.task = task; self.sourceKey = sourceKey }
+        init(_ task: Task<LocalJarProcess, Error>, sourceKey: String, catPawOpen: Bool) {
+            self.task = task; self.sourceKey = sourceKey; self.catPawOpen = catPawOpen
+        }
     }
     private var sessions: [String: Entry] = [:]
 
@@ -81,6 +87,11 @@ public actor LocalJarHost {
                 let root = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("com.tvbox.yingxia/JarHost", isDirectory: true)
                 let job = root.appendingPathComponent("Sessions/" + UUID().uuidString, isDirectory: true)
                 try FileManager.default.createDirectory(at: job, withIntermediateDirectories: true)
+                // Node looks for the nearest package.json above a script, up to the home folder, which
+                // the sandbox cuts off: a package.json there failed every script with "operation not
+                // permitted". An empty one here ends the search inside the cache (it sets no module type).
+                let packageFile = root.appendingPathComponent("package.json")
+                if !FileManager.default.fileExists(atPath: packageFile.path) { try? Data("{}\n".utf8).write(to: packageFile) }
                 do {
                     Diagnostics.shared.record(.info, "jar.download", "\(context) downloading host=\(jarURL.host ?? "local")")
                     let data: Data
@@ -97,14 +108,14 @@ public actor LocalJarHost {
                     // legacy `py_` source's ext is the script itself; the host then reads `?extend=` from it.
                     if runtime == .python, site.api.hasPrefix("py_") { ext = "" }
                     if runtime == .javascript, let scriptOrigin, !ext.isEmpty, !ext.hasPrefix("{") { ext = (try? WebAddress.resolve(ext, relativeTo: scriptOrigin).absoluteString) ?? ext }
-                    let input: [String: Any] = ["script": jar.path, "jar": jar.path, "cache": job.path, "conversionCache": root.appendingPathComponent("Converted", isDirectory: true).path, "profile": root.appendingPathComponent("Profiles/" + profileKey).path, "api": script ? jarURL.absoluteString : site.api, "key": site.sourceKey, "ext": ext, "cloudAccounts": CloudDriveAccounts.fileURL.path, "subscription": configurationOrigin?.absoluteString ?? "", "catPawOpen": catPawOpen != nil]
+                    let input: [String: Any] = ["script": jar.path, "jar": jar.path, "cache": job.path, "conversionCache": root.appendingPathComponent("Converted", isDirectory: true).path, "profile": root.appendingPathComponent("Profiles/" + profileKey).path, "api": script ? jarURL.absoluteString : site.api, "key": site.sourceKey, "ext": ext, "cloudAccounts": CloudDriveAccounts.pluginFileURL.path, "subscription": configurationOrigin?.absoluteString ?? "", "catPawOpen": catPawOpen != nil]
                     let request = job.appendingPathComponent("request.json")
                     try JSONSerialization.data(withJSONObject: input).write(to: request)
                     let host = resources.appendingPathComponent(runtime == .python ? "PythonHost" : script ? "ScriptHost" : "JavaHost")
                     return try LocalJarProcess(host: host, job: job, request: request, cacheRoot: root, profile: root.appendingPathComponent("Profiles/" + profileKey), context: "source=\(site.key) session=\(job.lastPathComponent)", runtime: runtime)
                 } catch { try? FileManager.default.removeItem(at: job); throw error }
             }
-            entry = Entry(task, sourceKey: site.key); sessions[key] = entry
+            entry = Entry(task, sourceKey: site.key, catPawOpen: catPawOpen != nil); sessions[key] = entry
         }
         entry.active += 1; entry.lastUse = Date()
         defer { entry.active -= 1; entry.lastUse = Date() }
@@ -129,6 +140,9 @@ public actor LocalJarHost {
                 throw TVError.unsupported(L10n.text("The plugin returned no content. Try another source."))
             }
             let result = try JSONDecoder().decode([String: JSONValue].self, from: payload)
+            if entry.catPawOpen, params["play"] != nil, let port = result["url"]?.string.flatMap(URL.init(string:)).flatMap({ CatPawOpen.isMediaProxy($0) ? $0.port : nil }) {
+                entry.proxyPorts.insert(port)
+            }
             Diagnostics.shared.record(.info, "jar.request", "\(context) complete duration=\(started.duration(to: .now)) bytes=\(payload.count)")
             return result
         } catch {
@@ -140,6 +154,18 @@ public actor LocalJarHost {
             }
             throw error
         }
+    }
+
+    /// Stops the CatPawOpen bundle behind a media proxy address when it has run for `age` or longer, so that its next
+    /// call starts it afresh without the drive links it kept (`CatPawOpen.forgetLinks`). True when it was stopped.
+    public func restartCatPawOpen(behind url: URL, olderThan age: TimeInterval) -> Bool {
+        guard let port = url.port,
+              let found = sessions.first(where: { $0.value.catPawOpen && $0.value.proxyPorts.contains(port) }),
+              found.value.active == 0, Date().timeIntervalSince(found.value.created) >= age else { return false }
+        sessions.removeValue(forKey: found.key)
+        let retired = found.value.task
+        Task { if let process = try? await retired.value { process.stop() } }
+        return true
     }
 
     public func reloadCloudAccounts() async {
@@ -209,10 +235,12 @@ final class LocalJarProcess: @unchecked Sendable {
             if data.isEmpty { handle.readabilityHandler = nil }
         }
         process.terminationHandler = { process in
+            PluginChildren.ended(process.processIdentifier)
             Diagnostics.shared.record(process.terminationStatus == 0 ? .info : .warning, "jar.process", "\(context) exited status=\(process.terminationStatus) reason=\(process.terminationReason.rawValue)")
         }
         do { try process.run() }
         catch { output.fileHandleForReading.readabilityHandler = nil; throw error }
+        PluginChildren.started(process)
         Diagnostics.shared.record(.info, "jar.process", "\(context) started pid=\(process.processIdentifier)")
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now() + 60, repeating: 60)

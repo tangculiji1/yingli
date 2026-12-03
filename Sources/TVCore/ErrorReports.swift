@@ -11,11 +11,17 @@ import os
 /// Crashes come from MetricKit on iPhone, iPad and Mac, and uncaught exceptions on every platform (CrashReports); on iPhone, iPad and Apple TV an
 /// exit while on screen (a crash, or the system ending the app for memory) is noticed on the next launch,
 /// with what that launch was doing (QuitContext).
+/// Plays are counted too, for the play success rate: only how many started, failed or were left, split by
+/// coarse fields (`PlayAttempt`), as `player.stats` items in the same upload.
 public final class ErrorReports: @unchecked Sendable {
     public static let shared = ErrorReports()
     /// UserDefaults switch; missing means on.
     public static let key = "sendsErrorReports"
     static let endpoint = URL(string: "http://127.0.0.1:9/v1/reports")!
+    /// Play counters' category: each message is one counter, kept and sent exactly as written.
+    static let statsCategory = "player.stats"
+    /// At most this many play counters are kept, and sent in one upload ahead of the errors.
+    static let statsLimit = 30
 
     struct Group: Codable, Equatable, Sendable {
         var category: String
@@ -26,6 +32,11 @@ public final class ErrorReports: @unchecked Sendable {
     }
 
     private let defaults: UserDefaults
+    /// Where this launch's context is saved as it goes. Not the app's own defaults: SwiftUI re-evaluates every view with
+    /// an @AppStorage on each write there, and a sample every 30 seconds rebuilt an open player menu, throwing its list
+    /// back to the top mid-swipe (#3699).
+    private let contextStore: UserDefaults
+    static let contextSuite = "tvbox.error-reports.context"
     private let file: URL
     private let interval: TimeInterval
     private let lock = NSLock()
@@ -38,7 +49,7 @@ public final class ErrorReports: @unchecked Sendable {
     /// The launch that was on screen when this one began, read before this launch marks itself.
     private let previousLaunch: String?
     /// What that launch, or a later one that left the screen normally, last saved about itself.
-    private let previousContext: QuitContext?
+    let previousContext: QuitContext?
     // Guarded by `lock`: this launch's context, saved while it is on screen.
     private var context: QuitContext
     private var sampler: DispatchSourceTimer?
@@ -47,12 +58,18 @@ public final class ErrorReports: @unchecked Sendable {
     /// SwiftUI, and the main thread waits on `lock` in `onScreen` during a scene update (8BADF00D).
     private let contextWriter = DispatchQueue(label: "tvbox.error-reports.context", qos: .utility)
 
-    init(defaults: UserDefaults = .standard, directory: URL = Diagnostics.shared.directory, interval: TimeInterval = 6 * 3600) {
+    init(defaults: UserDefaults = .standard, contextStore: UserDefaults? = nil, directory: URL = Diagnostics.shared.directory,
+         interval: TimeInterval = 6 * 3600) {
         self.defaults = defaults
+        let store = contextStore ?? (defaults === UserDefaults.standard ? UserDefaults(suiteName: Self.contextSuite) : nil) ?? defaults
+        self.contextStore = store
         self.file = directory.appendingPathComponent("error-reports.json")
         self.interval = interval
         self.previousLaunch = defaults.string(forKey: Self.onScreenKey)
-        self.previousContext = defaults.data(forKey: Self.contextKey).flatMap { try? JSONDecoder().decode(QuitContext.self, from: $0) }
+        // Earlier builds kept it with the app's settings: read once, then gone from there.
+        let legacy = store === defaults ? nil : defaults.data(forKey: Self.contextKey)
+        if legacy != nil { defaults.removeObject(forKey: Self.contextKey) }
+        self.previousContext = (store.data(forKey: Self.contextKey) ?? legacy).flatMap { try? JSONDecoder().decode(QuitContext.self, from: $0) }
         let now = Int(Date().timeIntervalSince1970)
         self.context = QuitContext(launch: Self.launch, started: now, saved: now)
     }
@@ -84,7 +101,7 @@ public final class ErrorReports: @unchecked Sendable {
     }
 
     private static let onScreenKey = "errorReportsOnScreen"
-    private static let contextKey = "errorReportsOnScreenContext"
+    static let contextKey = "errorReportsOnScreenContext"
     private static let launch = UUID().uuidString
 
     /// The app's scene phase: whether this launch is on screen and active right now.
@@ -123,7 +140,7 @@ public final class ErrorReports: @unchecked Sendable {
         lock.withLock {
             sampler?.cancel(); sampler = nil
             pressure?.cancel(); pressure = nil
-            contextWriter.async { self.defaults.removeObject(forKey: Self.contextKey) }
+            contextWriter.async { self.contextStore.removeObject(forKey: Self.contextKey) }
         }
     }
 
@@ -135,7 +152,7 @@ public final class ErrorReports: @unchecked Sendable {
             guard sampler != nil else { return }
             context.footprint = memory.footprint; context.available = memory.available
             context.saved = Int(Date().timeIntervalSince1970)
-            if let data = try? JSONEncoder().encode(context) { contextWriter.async { self.defaults.set(data, forKey: Self.contextKey) } }
+            if let data = try? JSONEncoder().encode(context) { contextWriter.async { self.contextStore.set(data, forKey: Self.contextKey) } }
         }
     }
 
@@ -177,14 +194,40 @@ public final class ErrorReports: @unchecked Sendable {
             if var group = groups[key] {
                 group.count += 1; group.last = time; group.message = message
                 groups[key] = group
-            } else if groups.count < 100 {
+            } else if size(stats: false) < 100 {
                 groups[key] = Group(category: entry.category, message: message, count: 1, first: time, last: time)
             }
         }
+        changed()
+    }
+
+    /// Adds one to a play counter (`PlayAttempt`). Its message is the counter: never grouped like an error's, so
+    /// counters that differ only in a field stay apart.
+    func count(_ message: String) {
+        guard enabled else { return }
+        let time = Int(Date().timeIntervalSince1970)
+        lock.lock()
+        guard started else { lock.unlock(); return }
+        let key = Self.statsCategory + "\n" + message
+        if var group = groups[key] {
+            group.count += 1; group.last = time
+            groups[key] = group
+        } else if size(stats: true) < Self.statsLimit {
+            groups[key] = Group(category: Self.statsCategory, message: message, count: 1, first: time, last: time)
+        }
+        changed()
+    }
+
+    private static func isStats(_ key: String) -> Bool { key.hasPrefix(statsCategory + "\n") }
+
+    /// Guarded by `lock`: how many play counters, or error groups, are kept.
+    private func size(stats: Bool) -> Int { groups.keys.reduce(0) { $0 + (Self.isStats($1) == stats ? 1 : 0) } }
+
+    /// Called with `lock` held, which it releases: saves the file once for each burst and sends when due.
+    private func changed() {
         let save = !saveScheduled
         saveScheduled = true
         lock.unlock()
-        // Errors can come in bursts; write the file once for each burst.
         if save { DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 5) { self.save() } }
         if due { Task { await sendIfDue() } }
     }
@@ -223,7 +266,10 @@ public final class ErrorReports: @unchecked Sendable {
         let batch: [(String, Group)]? = lock.withLock {
             guard !sending else { return nil }
             sending = true
-            return groups.sorted { $0.value.count > $1.value.count }.prefix(50).map { ($0.key, $0.value) }
+            // Play counters first (the server keeps 50 items an upload), then the most frequent errors.
+            let sorted = groups.sorted { $0.value.count > $1.value.count }
+            let stats = sorted.filter { Self.isStats($0.key) }.prefix(Self.statsLimit)
+            return (stats + sorted.filter { !Self.isStats($0.key) }.prefix(50 - stats.count)).map { ($0.key, $0.value) }
         }
         guard let batch else { return }
         defer { lock.withLock { sending = false } }

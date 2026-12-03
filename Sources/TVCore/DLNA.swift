@@ -344,6 +344,10 @@ public enum DLNADiscovery {
         }
         var unicast: [String] = []
         if blocked, let interface { unicast = DLNA.neighbours(of: interface.address, netmask: interface.netmask) }
+        // How the unicast search went (#3785): every send refused means Local Network access is off (or no Wi-Fi);
+        // sends that went out with no answer mean the TVs only listen for multicast.
+        let hosts = unicast.count
+        var refused = 0, refusal: Int32 = 0
 
         var locations: [URL] = [], seen = Set<String>()
         let deadline = Date().addingTimeInterval(seconds)
@@ -351,7 +355,10 @@ public enum DLNADiscovery {
         while Date() < deadline {
             // The unicast search goes out in small batches between reads, so answers aren't lost to a full buffer.
             if !unicast.isEmpty {
-                for host in unicast.prefix(32) { _ = send(DLNA.search(host: host), to: host) }
+                for host in unicast.prefix(32) where !send(DLNA.search(host: host), to: host) {
+                    refused += 1
+                    if refusal == 0 { refusal = errno }
+                }
                 unicast.removeFirst(min(32, unicast.count))
             }
             var poller = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
@@ -360,6 +367,9 @@ public enum DLNADiscovery {
             guard count > 0, let location = DLNA.location(inResponse: String(decoding: buffer[0..<count], as: UTF8.self)),
                   seen.insert(location.absoluteString).inserted else { continue }
             locations.append(location)
+        }
+        if blocked {
+            Diagnostics.shared.record(.info, "dlna", "unicast search hosts=\(hosts) refused=\(refused) errno=\(refusal) answers=\(locations.count) interface=\(interface == nil ? "none" : "ok")")
         }
         return (locations, blocked)
     }
@@ -376,8 +386,10 @@ public struct DLNARenderer: Sendable {
     public func load(_ url: URL, title: String, mime: String) async throws {
         // Some TVs keep the last video until told to stop; a TV that isn't playing anything says so, which is fine.
         _ = try? await transport("Stop", [])
+        try Task.checkCancellation()
         try await transport("SetAVTransportURI", [("CurrentURI", url.absoluteString),
                                                   ("CurrentURIMetaData", DLNA.didl(title: title, url: url, mime: mime))])
+        try Task.checkCancellation()
         try await play()
     }
     public func play() async throws { try await transport("Play", [("Speed", "1")]) }
