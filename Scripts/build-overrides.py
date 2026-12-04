@@ -720,6 +720,228 @@ def silence_dead_feed_checks() -> bool:
     return True
 
 
+# The sources as tiles in Global Search's idle state, where switching the current source
+# lives now: the tiles go at the top of the empty field, above Recent Searches.
+SOURCE_TILES_IDLE = """            } else {
+                // Not while the chart is turned off: its "Show Trending Searches" row stands in its place, and the chart
+"""
+SOURCE_TILES_NEW = """            } else {
+                // The sources, as tiles: switching the current source lives here now, not on Watch Now.
+                if let config = store.subscription {
+                    SourceTileGrid(config: config)
+                }
+                // Not while the chart is turned off: its "Show Trending Searches" row stands in its place, and the chart
+"""
+
+
+def add_source_tiles() -> bool:
+    """The sources as tiles in Global Search's idle state, where switching lives now."""
+    if not (ROOT / "App/SourceTileGrid.swift").exists():
+        raise SystemExit("App/SourceTileGrid.swift is missing")
+    path = ROOT / "App/DiscoveryView.swift"
+    text = path.read_text(encoding="utf-8")
+    if "SourceTileGrid(config:" in text:
+        return False
+    if SOURCE_TILES_IDLE not in text:
+        raise SystemExit("App/DiscoveryView.swift: could not find the idle state")
+    path.write_text(text.replace(SOURCE_TILES_IDLE, SOURCE_TILES_NEW, 1), encoding="utf-8")
+    return True
+
+
+# The source picker on Watch Now's recommendations: the capsule and its switch go, and the
+# heading stays; Refresh stays at the end of the line.
+PHONE_RAILS_HEADER = """            // One line: the source and its switch stand in for the heading (#997), with Refresh at the end.
+            HStack(spacing: 8) {
+                if fixedSite == nil, let site, sites.count > 1, openRoute != nil {
+                    sourcePickerButton(site)
+                } else {
+                    Text(L10n.text("Recommendations")).font(.system(size: DiscoverLayout.heading, weight: .semibold)).lineLimit(1)
+                }
+"""
+PHONE_RAILS_NEW = """            // One line: the heading, with Refresh at the end. The source switch lives in Global Search now.
+            HStack(spacing: 8) {
+                Text(L10n.text("Recommendations")).font(.system(size: DiscoverLayout.heading, weight: .semibold)).lineLimit(1)
+"""
+
+
+def remove_watch_now_source_switch() -> bool:
+    """Watch Now's recommendations lose their source picker; Global Search has it now."""
+    path = ROOT / "App/DiscoveryView.swift"
+    text = path.read_text(encoding="utf-8")
+    if "The source switch lives in Global Search now" in text:
+        return False
+    if PHONE_RAILS_HEADER not in text:
+        raise SystemExit("App/DiscoveryView.swift: could not find the recommendations header")
+    path.write_text(text.replace(PHONE_RAILS_HEADER, PHONE_RAILS_NEW, 1), encoding="utf-8")
+    return True
+
+
+GLOBAL_SEARCH_BUTTON = """            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    // Opened as a page on Discover's own stack, so Back returns here: Global Search
+                    // has no tab any more, and the More stack's back button would only lead to More.
+                    // No back section: the pushed page's own back button is the way back.
+                    store.sectionBeforeSearch = nil
+                    openRoute?(Route { AnyView(GlobalSearchView()) })
+                } label: { Image(systemName: "magnifyingglass") }
+                    .accessibilityLabel(L10n.text("Global Search"))
+                    .accessibilityIdentifier("discover.globalSearch")
+            }
+"""
+
+
+def add_global_search_button() -> bool:
+    """A Global Search button in Discover's toolbar, opening search on Discover's stack."""
+    path = ROOT / "App/DiscoverView.swift"
+    text = path.read_text(encoding="utf-8")
+    if "discover.globalSearch" in text:
+        return False
+    if CALENDAR_ANCHOR not in text:
+        raise SystemExit("App/DiscoverView.swift: could not find the toolbar")
+    path.write_text(text.replace(CALENDAR_ANCHOR, GLOBAL_SEARCH_BUTTON + CALENDAR_ANCHOR, 1), encoding="utf-8")
+    return True
+
+
+# Watch Now shows only Continue Watching and the current source's recommendations: the
+# other sections live on their own pages now, and Live TV has its own tab.
+WATCH_NOW_ROWS = """        // In the viewer's order, with the sources they added (#3808).
+        ForEach(store.watchNowRows(config, shown: sections)) { row in
+"""
+WATCH_NOW_ROWS_NEW = """        // Only Continue Watching and the current source's recommendations: the other
+        // sections live on their own pages now, and Live TV has its own tab.
+        ForEach(store.watchNowRows(config, shown: sections).filter { row in
+            if case .section(let section) = row { return section == .continueWatching || section == .recommendations }
+            return false
+        }) { row in
+"""
+JUMP_MENU = """        let others = store.watchNowRows(config, shown: sections).compactMap { row -> HomeSection? in
+"""
+JUMP_MENU_NEW = """        let others = store.watchNowRows(config, shown: sections).filter { row in
+            if case .section(let section) = row { return section == .continueWatching || section == .recommendations }
+            return false
+        }.compactMap { row -> HomeSection? in
+"""
+CLASSIC_ROWS = """                // In the viewer's order, with the sources they added (#3808).
+                ForEach(store.watchNowRows(config, shown: shownSections)) { row in
+"""
+CLASSIC_ROWS_NEW = """                // Only Continue Watching and the current source's recommendations: the other
+                // sections live on their own pages now, and Live TV has its own tab.
+                ForEach(store.watchNowRows(config, shown: shownSections).filter { row in
+                    if case .section(let section) = row { return section == .continueWatching || section == .recommendations }
+                    return false
+                }) { row in
+"""
+
+
+def filter_watch_now_rows() -> list:
+    """Watch Now shows only Continue Watching and the current source's recommendations."""
+    done = []
+    path = ROOT / "App/WatchNowPhone.swift"
+    text = path.read_text(encoding="utf-8")
+    if "section == .continueWatching || section == .recommendations" not in text:
+        if WATCH_NOW_ROWS not in text:
+            raise SystemExit("App/WatchNowPhone.swift: could not find the rows")
+        text = text.replace(WATCH_NOW_ROWS, WATCH_NOW_ROWS_NEW, 1)
+        if JUMP_MENU not in text:
+            raise SystemExit("App/WatchNowPhone.swift: could not find the jump menu")
+        text = text.replace(JUMP_MENU, JUMP_MENU_NEW, 1)
+        path.write_text(text, encoding="utf-8")
+        done.append("phone")
+    path = ROOT / "App/HomeView.swift"
+    text = path.read_text(encoding="utf-8")
+    if "section == .continueWatching || section == .recommendations" not in text:
+        if CLASSIC_ROWS not in text:
+            raise SystemExit("App/HomeView.swift: could not find the sections")
+        path.write_text(text.replace(CLASSIC_ROWS, CLASSIC_ROWS_NEW, 1), encoding="utf-8")
+        done.append("classic")
+    return done
+
+
+LAST_SUCCESS_ANCHOR = """        return record.lastSuccess == nil ? .unknown : .healthy
+    }
+"""
+LAST_SUCCESS_NEW = """        return record.lastSuccess == nil ? .unknown : .healthy
+    }
+
+    /// When this source last answered, for the source tiles in Global Search.
+    public func lastSuccess(_ site: Site, origin: URL) -> Date? {
+        records[Self.key(site, origin: origin)]?.lastSuccess
+    }
+"""
+
+
+def add_source_last_success() -> bool:
+    """The tiles need when a source last answered; `SourceHealth` keeps it but never told anyone."""
+    path = ROOT / "Sources/TVCore/SourceHealth.swift"
+    text = path.read_text(encoding="utf-8")
+    if "func lastSuccess(_ site: Site, origin: URL)" in text:
+        return False
+    if LAST_SUCCESS_ANCHOR not in text:
+        raise SystemExit("Sources/TVCore/SourceHealth.swift: could not find the status check")
+    path.write_text(text.replace(LAST_SUCCESS_ANCHOR, LAST_SUCCESS_NEW, 1), encoding="utf-8")
+    return True
+
+
+# Global Search leaves the phone's tab bar: it opens from Discover's toolbar and lives in
+# More, so the bar never takes it however a stored order reads, while More keeps it for the
+# stack that opens it. The iPad sidebar keeps it: it never used the tab bar.
+STANDARD_TABS = "    static let standard = PhoneTabs(bar: [.home, .discover, .live, .search], more: [.music, .manga, .novels, .sites, .files, .history, .favorites, .downloads, .incognito, .messages, .settings])\n"
+STANDARD_TABS_NEW = "    static let standard = PhoneTabs(bar: [.home, .discover, .live], more: [.search, .music, .manga, .novels, .sites, .files, .history, .favorites, .downloads, .incognito, .messages, .settings])\n"
+ARRANGED = """    func arranged(slots: Int, hiding hidden: [AppSection] = []) -> PhoneTabs {
+        let all = (bar + more).filter { !hidden.contains($0) }
+        let places = bar.count < Self.barSlots || trimmed ? min(bar.count, slots) : slots
+        return PhoneTabs(bar: Array(all.prefix(places)), more: Array(all.dropFirst(places)))
+    }
+"""
+ARRANGED_NEW = """    /// Global Search has no tab: it opens from Discover's toolbar and lives in More, so the
+    /// bar never takes it however a stored order reads, while More keeps it for the stack.
+    func withoutSearch() -> PhoneTabs {
+        PhoneTabs(bar: bar.filter { $0 != .search }, more: more.filter { $0 != .search }, trimmed: trimmed)
+    }
+
+    func arranged(slots: Int, hiding hidden: [AppSection] = []) -> PhoneTabs {
+        let all = (bar + more).filter { !hidden.contains($0) }
+        let places = bar.count < Self.barSlots || trimmed ? min(bar.count, slots) : slots
+        // Global Search has no tab: it opens from Discover's toolbar and lives in More. The bar
+        // keeps its other places as they were; dropping Search does not pull the top of More up.
+        let bar = Array(all.prefix(places)).filter { $0 != .search }
+        return PhoneTabs(bar: bar, more: all.filter { !bar.contains($0) })
+    }
+"""
+EDITOR_TABS = """            TabBarEditor(tabs: PhoneTabs(stored: storedTabs).arranged(slots: slots, hiding: store.hiddenSections),
+"""
+EDITOR_TABS_NEW = """            TabBarEditor(tabs: PhoneTabs(stored: storedTabs).arranged(slots: slots, hiding: store.hiddenSections).withoutSearch(),
+"""
+EDITOR_STANDARD = """        standard = PhoneTabs.standard.arranged(slots: slots)
+"""
+EDITOR_STANDARD_NEW = """        standard = PhoneTabs.standard.arranged(slots: slots).withoutSearch()
+"""
+
+
+def remove_search_tab() -> list:
+    """Global Search leaves the phone's tab bar: it opens from Discover's toolbar and lives in More."""
+    done = []
+    path = ROOT / "App/MoreView.swift"
+    text = path.read_text(encoding="utf-8")
+    if STANDARD_TABS in text:
+        text = text.replace(STANDARD_TABS, STANDARD_TABS_NEW, 1)
+        done.append("standard")
+    if "func withoutSearch()" not in text:
+        if ARRANGED not in text:
+            raise SystemExit("App/MoreView.swift: could not find the tab arrangement")
+        text = text.replace(ARRANGED, ARRANGED_NEW, 1)
+        done.append("arranged")
+    if EDITOR_TABS in text:
+        text = text.replace(EDITOR_TABS, EDITOR_TABS_NEW, 1)
+        done.append("editor")
+    if EDITOR_STANDARD in text:
+        text = text.replace(EDITOR_STANDARD, EDITOR_STANDARD_NEW, 1)
+        done.append("reset")
+    if done:
+        path.write_text(text, encoding="utf-8")
+    return done
+
+
 if __name__ == "__main__":
     print(f"renamed {rename_interface_strings()} strings")
     print("widened the file importer" if accept_any_file() else "file importer already widened")
@@ -751,4 +973,13 @@ if __name__ == "__main__":
     print("Dead feed checks silenced" if quiet else "Dead feed checks already silenced")
     print("Discover's toolbar opens the following calendar"
           if add_watch_calendar() else "Discover's toolbar already has the calendar")
+    print("Source tiles added to Global Search" if add_source_tiles() else "Source tiles already in Global Search")
+    print("Watch Now's source switch removed" if remove_watch_now_source_switch() else "Watch Now's source switch already removed")
+    print("Global Search button added to Discover's toolbar"
+          if add_global_search_button() else "Discover's toolbar already has Global Search")
+    rows = filter_watch_now_rows()
+    print(f"Watch Now filtered ({', '.join(rows)})" if rows else "Watch Now already filtered")
+    print("Source last-answer lookup added" if add_source_last_success() else "Source last-answer lookup already there")
+    tabs = remove_search_tab()
+    print(f"Search tab removed ({', '.join(tabs)})" if tabs else "Search tab already removed")
 
