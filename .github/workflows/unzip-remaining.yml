@@ -5,7 +5,6 @@ on:
 
 permissions:
   contents: write
-  workflows: write
 
 jobs:
   unpack:
@@ -17,10 +16,10 @@ jobs:
       - name: Unzip remaining files
         run: python3 -m zipfile -e remaining-files.zip .
 
-      - name: Remove zip and this workflow
+      - name: Remove zip and upstream workflows (pushed separately)
         run: |
           rm -f remaining-files.zip
-          rm -f .github/workflows/unzip-remaining.yml
+          rm -f .github/workflows/feedback-points.yml .github/workflows/yingxia-cli.yml
 
       - name: Commit and push if changed
         run: |
