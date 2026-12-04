@@ -391,6 +391,335 @@ def dim_settings_glow() -> bool:
     return True
 
 
+# The 映匣 account card at the top of Settings on iPhone/iPad, and the daily-points
+# check that pings the account server every time the app comes to the foreground.
+ACCOUNT_HEADER = re.compile(
+    r"        Section \{\n"
+    r"            AccountHeaderRow\(\)\.settingsAnchor\(\.account\)\n"
+    r"        \}\n",
+    re.S,
+)
+MARK_ACTIVE_DAY = """                // A day of use earns a point while signed in (Settings › Account).
+                .onChange(of: scenePhase, initial: true) { _, phase in
+                    if phase == .active { Task { await AccountStore.shared.markActiveDay() } }
+                }
+"""
+
+
+def remove_yingxia_account() -> list:
+    """The account card on top of Settings, and the daily-points ping on every foreground."""
+    done = []
+
+    path = ROOT / "App/SettingsView.swift"
+    text = path.read_text(encoding="utf-8")
+    if "AccountHeaderRow()" in text:
+        new, count = ACCOUNT_HEADER.subn("", text, count=1)
+        if count != 1:
+            raise SystemExit("App/SettingsView.swift: could not find the account card section")
+        path.write_text(new, encoding="utf-8")
+        done.append("card")
+    # The card's own lead comment describes a card that is gone now.
+    text = path.read_text(encoding="utf-8")
+    stale = ("        // Who is signed in leads, large, like the account card at the top of the Settings app; the app's own name and\n"
+             "        // version are the first row of About. A waiting release is a banner right under the account.\n")
+    if stale in text:
+        path.write_text(text.replace(stale, "", 1), encoding="utf-8")
+
+    path = ROOT / "App/TVBoxApp.swift"
+    text = path.read_text(encoding="utf-8")
+    if "markActiveDay()" in text:
+        if MARK_ACTIVE_DAY not in text:
+            raise SystemExit("App/TVBoxApp.swift: could not find the daily-points check")
+        path.write_text(text.replace(MARK_ACTIVE_DAY, ""), encoding="utf-8")
+        done.append("daily points")
+    return done
+
+
+# The thanks at the bottom of Settings, and the two checks that fetch their lists
+# every time Settings opens.
+THANKS_COMMENT = (
+    "            // The thanks read as an appendix: under About, after the version and the licence, so the page\n"
+    "            // leads with the settings and ends with the credit.\n"
+)
+THANKS_ROWS = (
+    "            if store.extrasUnlocked { ContributorsSection() }\n"
+    "            if store.extrasUnlocked, AccountStore.shared.proAvailable { SupportersSection() }\n"
+)
+LISTS_TASK = """        .task(id: store.extrasUnlocked) {
+            guard store.extrasUnlocked else { return }
+            await ContributorList.shared.check()
+            if AccountStore.shared.proAvailable { await SupporterList.shared.check() }
+        }
+"""
+
+
+def remove_supporters_contributors() -> list:
+    """The Supporters and Contributors sections, and the list checks that fetch them."""
+    done = []
+    path = ROOT / "App/SettingsView.swift"
+    text = path.read_text(encoding="utf-8")
+    if "ContributorsSection()" in text or "SupportersSection()" in text:
+        text = text.replace(THANKS_COMMENT + THANKS_ROWS, "", 1)
+        text = text.replace(THANKS_ROWS, "")
+        if "ContributorsSection()" in text or "SupportersSection()" in text:
+            raise SystemExit("App/SettingsView.swift: could not remove the thanks sections")
+        path.write_text(text, encoding="utf-8")
+        done.append("sections")
+    text = path.read_text(encoding="utf-8")
+    if "ContributorList.shared.check()" in text or "SupporterList.shared.check()" in text:
+        if text.count(LISTS_TASK) != 2:
+            raise SystemExit("App/SettingsView.swift: expected 2 list checks, found "
+                             f"{text.count(LISTS_TASK)}")
+        path.write_text(text.replace(LISTS_TASK, ""), encoding="utf-8")
+        done.append("checks")
+    return done
+
+
+# About, iPhone and Mac: the whole `#if os(iOS) ... #else ... #endif` block, from the
+# comment that opens it to the footer that closes it.
+ABOUT_IOS_MAC = re.compile(
+    r"            #if os\(iOS\)\n"
+    r"            // As in the Settings app: one-line rows with their state on the right, and the notes under\n"
+    r"            // each group instead of a second line and a small link inside the row\.\n"
+    r"            Section \{\n"
+    r".*?\n"
+    r"                if store\.extrasUnlocked \{ Text\(supportNote\) \}\n"
+    r"            \}\n"
+    r"            #endif\n",
+    re.S,
+)
+
+# About on Apple TV: the single section with the licence link.
+ABOUT_TV = re.compile(
+    r"            TVSettingsSection\(title: L10n\.text\(\"About\"\),\n"
+    r".*?\n"
+    r"                TVSettingsLink\(title: L10n\.text\(\"Open Source Licenses\"\)\) \{ LicensesView\(\) \}\n"
+    r"            \}\n",
+    re.S,
+)
+
+# The three search entries whose pages are gone: the account, the feedback form, the Telegram group.
+SEARCH_DEAD = (
+    '        let secAccounts = L10n.text("Accounts")\n',
+    '        add(.account, title: L10n.text("Sign In"), section: secAccounts, subtitle: L10n.text("Feedback points and Pro codes"),\n'
+    '            keywords: ["account", "pro", "points", "login", "账号", "登录", "积分", "会员"])\n',
+    '        add(.feedback, title: L10n.text("Send Feedback"), section: secGeneral, subtitle: L10n.text("Report a problem or share an idea"),\n'
+    '            keywords: ["feedback", "bug", "issue", "report", "反馈", "建议"])\n',
+    '        add(.telegram, title: L10n.text("Telegram Group"), section: secGeneral, subtitle: L10n.text("Chat with the developer and other users"),\n'
+    '            keywords: ["telegram", "tg", "group", "chat", "电报", "群组"])\n',
+)
+
+
+def remove_about_and_search_entries() -> list:
+    """The About section on every platform, and the search entries for what is gone."""
+    done = []
+    path = ROOT / "App/SettingsView.swift"
+    text = path.read_text(encoding="utf-8")
+    if 'Text(L10n.text("About"))' in text:
+        new, count = ABOUT_IOS_MAC.subn("", text, count=1)
+        if count != 1:
+            raise SystemExit("App/SettingsView.swift: could not find the About section")
+        new, count = ABOUT_TV.subn("", new, count=1)
+        if count != 1:
+            raise SystemExit("App/SettingsView.swift: could not find the About section on Apple TV")
+        path.write_text(new, encoding="utf-8")
+        done.append("section")
+    text = path.read_text(encoding="utf-8")
+    if "add(.account," in text or "add(.feedback," in text or "add(.telegram," in text:
+        for piece in SEARCH_DEAD:
+            if piece not in text:
+                raise SystemExit("App/SettingsView.swift: could not find a dead search entry")
+            text = text.replace(piece, "", 1)
+        path.write_text(text, encoding="utf-8")
+        done.append("search")
+    return done
+
+
+# Trakt is dead in this build (no app ID): the greyed-out card beside iCloud, the sync
+# row on Mac and TV, and the guarded entry in the Mac/TV settings list.
+TRAKT_CARD = re.compile(
+    r"                    // Builds without a Trakt app ID show it greyed out with why, instead of hiding it \(#3116\)\.\n"
+    r".*?\n"
+    r"                    \.settingsAnchor\(\.trakt\)\n",
+    re.S,
+)
+TRAKT_ROW = re.compile(
+    r"                // Next to the other sync: what's watched, checked in on Trakt \(#2957\)\. Builds without a Trakt app ID\n"
+    r".*?\n"
+    r"                    if !Trakt\.isAvailable \{ Text\(L10n\.text\(\"This build has no Trakt key, so Trakt sign-in is unavailable\.\"\)\) \}\n"
+    r"                \}\n",
+    re.S,
+)
+TRAKT_TV = """                // What's watched, checked in on Trakt (#2957). Only in builds with a Trakt app ID.
+                if Trakt.isAvailable {
+                    TVSettingsSection { TVSettingsLink(title: L10n.text("Trakt")) { TraktAccountView() } }
+                }
+"""
+
+
+def remove_trakt() -> list:
+    """Trakt is dead in this build: the greyed-out card, the sync row, and the guarded list entry."""
+    done = []
+    path = ROOT / "App/SettingsView.swift"
+    text = path.read_text(encoding="utf-8")
+    if "TraktAccountView()" in text:
+        new, count = TRAKT_CARD.subn("", text, count=1)
+        if count != 1:
+            raise SystemExit("App/SettingsView.swift: could not find the Trakt card")
+        text = new
+        new, count = TRAKT_ROW.subn("", text, count=1)
+        if count != 1:
+            raise SystemExit("App/SettingsView.swift: could not find the Trakt sync row")
+        text = new
+        if TRAKT_TV in text:
+            text = text.replace(TRAKT_TV, "", 1)
+        path.write_text(text, encoding="utf-8")
+        done.append("card and rows")
+    # The iCloud tile stands alone now; its comment still says Trakt sits beside it.
+    text = path.read_text(encoding="utf-8")
+    stale = "        // Only the main profile's library syncs (#1456): iCloud and Trakt side by side, each with its state.\n"
+    if stale in text:
+        path.write_text(text.replace(
+            stale, "        // Only the main profile's library syncs (#1456): iCloud, with its state.\n", 1),
+            encoding="utf-8")
+    return done
+
+
+# Library and Advanced as tiles, like the General row: the same ShortcutTile, the same
+# spacing, the same row styling. The destinations stay the same; only the rows become
+# tiles. Library has three tiles in one row; Advanced has five (four without the JAR
+# runtime), so it runs as three over two — or two over two — with each row filling the
+# width evenly, so no row ends half empty.
+LIBRARY_TILES = """            #if os(iOS)
+            // The library and where it lives, as tiles like the General ones, so the three places read as a row.
+            Section {
+                HStack(spacing: 10) {
+                    Button { openSection(.sites) } label: {
+                        ShortcutTile(artwork: "square.grid.2x2.fill", title: L10n.text("Sources & Accounts"))
+                    }
+                    .accessibilityIdentifier("settings.sources")
+                    .settingsAnchor(.sources)
+                    shortcut("person.2.fill", L10n.text("Profiles"), id: "settings.profiles", anchor: .profiles) { ProfilesView() }
+                    shortcut("externaldrive.badge.timemachine", L10n.text("Backup & Restore"), id: "settings.backup", anchor: .backup) { BackupSettingsView() }
+                }
+                .buttonStyle(LiftButtonStyle())
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets())
+"""
+
+ADVANCED_TILES = """                #if os(iOS)
+                VStack(spacing: 10) {
+                    HStack(spacing: 10) {
+                        shortcut("play.fill", L10n.text("Play a URL"), id: "settings.playURL", anchor: .playURL) { PlayURLView() }
+                        if store.extrasUnlocked {
+                            shortcut("cpu.fill", L10n.text("JAR Runtime and Compatibility"), id: "settings.jarRuntime", anchor: .jarRuntime) { RuntimeView() }
+                        }
+                        shortcut("doc.text.magnifyingglass", L10n.text("Diagnostic Logs"), id: "settings.diagnostics", anchor: .diagnostics) { DiagnosticsView() }
+                    }
+                    HStack(spacing: 10) {
+                        shortcut("hand.raised.fill", L10n.text("Privacy"), id: "settings.privacy", anchor: .privacy) { PrivacySettingsView() }
+                        shortcut("doc.plaintext.fill", L10n.text("Open Source Licenses"), id: "settings.licenses", anchor: .licenses) { LicensesView() }
+                    }
+                }
+                .buttonStyle(LiftButtonStyle())
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets())
+                #else
+                FormLink(symbol: "internaldrive", tint: .blue, title: L10n.text("Local Cache")) { CacheSettingsView() }
+                    .settingsAnchor(.localCache)
+                if store.extrasUnlocked {
+                    FormLink(symbol: "cpu.fill", tint: .orange, title: L10n.text("JAR Runtime and Compatibility")) { RuntimeView() }
+                        .settingsAnchor(.jarRuntime)
+                }
+                FormLink(symbol: "doc.text.magnifyingglass", tint: .gray, title: L10n.text("Diagnostic Logs")) { DiagnosticsView() }
+                    .settingsAnchor(.diagnostics)
+                Toggle(isOn: $sendsErrorReports) {
+                    FormLabel(symbol: "ladybug.fill", tint: .red, title: L10n.text("Send Error Reports"), subtitle: errorReportsNote)
+                }
+                .settingsSwitch()
+                .onChange(of: sendsErrorReports) { _, on in if !on { ErrorReports.shared.discard() } }
+                .settingsAnchor(.errorReports)
+                Toggle(isOn: $looksUpTMDB) {
+                    FormLabel(symbol: "film.stack.fill", tint: .teal, title: L10n.text("Look Up Titles on TMDB"), subtitle: tmdbNote)
+                }
+                .settingsSwitch()
+                .settingsAnchor(.tmdbLookup)
+                Toggle(isOn: $keepsSourceIntro) {
+                    FormLabel(symbol: "text.alignleft", tint: .teal, title: L10n.text("Keep the Source's Own Intro"))
+                }
+                .settingsSwitch()
+                #endif
+"""
+
+ADVANCED_SECTION = re.compile(
+    r"                #if os\(iOS\)\n"
+    r"                // Local Cache is the storage card at the top\.\n"
+    r".*?\n"
+    r"                #endif\n"
+    r"            \} header: \{\n"
+    r"                Text\(L10n\.text\(\"Advanced\"\)\)\n"
+    r"            \}\n",
+    re.S,
+)
+
+
+def tile_library_and_advanced() -> list:
+    """Library and Advanced as tiles, like the General row; the licence moves to Advanced."""
+    done = []
+    path = ROOT / "App/SettingsView.swift"
+    text = path.read_text(encoding="utf-8")
+
+    if 'ShortcutTile(artwork: "square.grid.2x2.fill"' not in text:
+        start = text.find("            #if os(iOS)\n            // The library and where it lives,")
+        end = text.find('            } header: {\n                Text(L10n.text("Library"))', start)
+        if start < 0 or end < 0:
+            raise SystemExit("App/SettingsView.swift: could not find the iOS Library section")
+        text = text[:start] + LIBRARY_TILES + text[end:]
+        path.write_text(text, encoding="utf-8")
+        done.append("library")
+
+    text = path.read_text(encoding="utf-8")
+    if 'shortcut("doc.plaintext.fill", L10n.text("Open Source Licenses")' not in text:
+        new, count = ADVANCED_SECTION.subn(
+            ADVANCED_TILES + '            } header: {\n                Text(L10n.text("Advanced"))\n            }\n',
+            text, count=1)
+        if count != 1:
+            raise SystemExit("App/SettingsView.swift: could not find the Advanced section")
+        path.write_text(new, encoding="utf-8")
+        done.append("advanced")
+    return done
+
+
+# The message feed is dead (its address is 127.0.0.1:9), but the app still asks for it on
+# every foreground and logs a warning each time. The check becomes a no-op: the Messages
+# page still reads the saved copy, which is empty. The update check needs nothing: it
+# already returns at once now that the update channel is off.
+ANNOUNCE_CHECK = re.compile(
+    r"    func check\(force: Bool = false\) async \{\n"
+    r".*?\n    \}\n"
+    r"\n    /// Records the message on screen as shown",
+    re.S,
+)
+
+
+def silence_dead_feed_checks() -> bool:
+    """The message feed check stops asking a dead address."""
+    path = ROOT / "App/Announcements.swift"
+    text = path.read_text(encoding="utf-8")
+    if "MessageFeed.fetch(address" not in text:
+        return False
+    new, count = ANNOUNCE_CHECK.subn(
+        "    func check(force: Bool = false) async {\n"
+        "        // No message feed in this build: the endpoint is dead, so don't even ask.\n"
+        "    }\n"
+        "\n    /// Records the message on screen as shown",
+        text, count=1)
+    if count != 1:
+        raise SystemExit("App/Announcements.swift: could not find the feed check")
+    path.write_text(new, encoding="utf-8")
+    return True
+
+
 if __name__ == "__main__":
     print(f"renamed {rename_interface_strings()} strings")
     print("widened the file importer" if accept_any_file() else "file importer already widened")
@@ -408,6 +737,18 @@ if __name__ == "__main__":
     print(f"Settings icons recoloured ({', '.join(icons)})" if icons else "Settings icons already recoloured")
     glow = dim_settings_glow()
     print("Settings glow dimmed" if glow else "Settings glow already dimmed")
+    account = remove_yingxia_account()
+    print(f"Yingxia account removed ({', '.join(account)})" if account else "Yingxia account already removed")
+    thanks = remove_supporters_contributors()
+    print(f"Supporters and contributors removed ({', '.join(thanks)})" if thanks else "Supporters and contributors already removed")
+    about = remove_about_and_search_entries()
+    print(f"About removed ({', '.join(about)})" if about else "About already removed")
+    trakt = remove_trakt()
+    print(f"Trakt removed ({', '.join(trakt)})" if trakt else "Trakt already removed")
+    tiles = tile_library_and_advanced()
+    print(f"Library and Advanced tiled ({', '.join(tiles)})" if tiles else "Library and Advanced already tiled")
+    quiet = silence_dead_feed_checks()
+    print("Dead feed checks silenced" if quiet else "Dead feed checks already silenced")
     print("Discover's toolbar opens the following calendar"
           if add_watch_calendar() else "Discover's toolbar already has the calendar")
 
