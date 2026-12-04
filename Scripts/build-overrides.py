@@ -44,9 +44,27 @@ LIVE_METHODS = '''    /// The browser from UIKit (see `DocumentPicker`), with `.
 '''
 
 # The 映匣 account card and the run of feedback tiles that follows it on iPhone, iPad and Mac.
+# 1.8.40 puts the card in its own `#if !os(iOS)` block, so the match takes the directive too:
+# without it the `#if` would be left open and the file would not compile.
 ACCOUNT_CARD = re.compile(
+    r"            #if !os\(iOS\)\n"
     r"            // Who is signed in: their feedback points, and Pro\.\n"
     r".*?\n            #endif\n\n",
+    re.S,
+)
+
+# The feedback tiles are their own blocks now, so they need their own matches: the iOS
+# Help & Feedback tiles, and the macOS Send Feedback / Telegram Group rows.
+HELP_FEEDBACK_IOS = re.compile(
+    r"            // Two tiles side by side, so the way to the developer reads as a place, not two more rows\.\n"
+    r".*?\n            \} header: \{\n                Text\(L10n\.text\(\"Help & Feedback\"\)\)\n            \}\n",
+    re.S,
+)
+FEEDBACK_MAC = re.compile(
+    r"            #if !os\(iOS\)\n"
+    r"            Section \{\n"
+    r"                SettingsLinkRow\(symbol: \"bubble\.left\.and\.text\.bubble\.right\.fill\".*?\n"
+    r"            #endif\n",
     re.S,
 )
 
@@ -65,47 +83,46 @@ UPDATE_CHANNEL = (
     " : Distribution.isAppStore ? .none : .direct }"
 )
 
-ACCOUNTS_SECTION = '''            Section(L10n.text("Accounts")) {
-                if store.extrasUnlocked {
-                    FormLink(symbol: "play.tv.fill", tint: .pink, title: L10n.text("Bilibili"), value: bilibiliSummary) { BilibiliAccountView() }
-                    FormLink(symbol: "music.note", tint: .black, title: L10n.text("Douyin"), value: douyinSummary) { DouyinAccountView() }
-                    ForEach(sourceSignIns, id: \\.signIn.id) { entry in
-                        FormLink(symbol: "play.rectangle.on.rectangle.fill", tint: .red, title: entry.signIn.name, value: entry.summary) { SourceAccountView(signIn: entry.signIn) }
+# 1.8.40 moved the account rows to the Sources tab, so there is no Accounts section in
+# Settings any more: it is put back under the new top cards, as before. The Profiles rows
+# and the iCloud switch live in other sections now and are matched where they are.
+ACCOUNTS_SECTION = '''                Section(L10n.text("Accounts")) {
+                    if store.extrasUnlocked {
+                        FormLink(symbol: "play.tv.fill", tint: .pink, title: L10n.text("Bilibili"), value: bilibiliSummary) { BilibiliAccountView() }
+                        FormLink(symbol: "music.note", tint: .black, title: L10n.text("Douyin"), value: douyinSummary) { DouyinAccountView() }
+                        ForEach(sourceSignIns, id: \\.signIn.id) { entry in
+                            FormLink(symbol: "play.rectangle.on.rectangle.fill", tint: .red, title: entry.signIn.name, value: entry.summary) { SourceAccountView(signIn: entry.signIn) }
+                        }
                     }
+                    FormLink(symbol: "externaldrive.fill.badge.person.crop", tint: .brown, title: L10n.text("Cloud Drive Accounts"), value: cloudSummary) { CloudDriveView() }
                 }
-                FormLink(symbol: "externaldrive.fill.badge.person.crop", tint: .brown, title: L10n.text("Cloud Drive Accounts"), value: cloudSummary) { CloudDriveView() }
-            }
 
 '''
 
-PROFILES_SECTION = '''            Section {
-                FormLink(symbol: "person.2.fill", tint: .teal, title: L10n.text("Profiles"), value: store.profile.title) { ProfilesView() }
-            }
-            .id("settings.profiles")
-
+# The Profiles row, in the iPhone Library section and in the Mac section alike.
+PROFILES_ROW = '''                FormLink(symbol: "person.2.fill", tint: .teal, title: L10n.text("Profiles"), value: store.profile.title) { ProfilesView() }
+                    .settingsAnchor(.profiles)
 '''
 
-ICLOUD_SECTION = '''            // Only the main profile's library syncs (#1456).
-            if store.profile.isMain {
-                Section {
+# The iCloud switch, in the non-iPhone section next to Trakt (the `if` stays).
+ICLOUD_SECTION = '''                Section {
                     Toggle(isOn: $syncsWithICloud) {
                         FormLabel(symbol: "icloud.fill", tint: .blue, title: L10n.text("iCloud Sync"))
                     }
                     .settingsSwitch()
                     .onChange(of: syncsWithICloud) { _, on in store.cloudSync?.setEnabled(on) }
+                    .settingsAnchor(.iCloudSync)
                 } footer: {
                     Text(SettingsNote.iCloud)
                 }
-            }
-
 '''
 
-TOP_SECTION = '''            Section {
-                settingsTopTiles
-            } footer: {
-                if store.profile.isMain { Text(SettingsNote.iCloud) }
-            }
-            .id("settings.profiles")
+TOP_SECTION = '''                Section {
+                    settingsTopTiles
+                } footer: {
+                    if store.profile.isMain { Text(SettingsNote.iCloud) }
+                }
+                .id("settings.profiles")
 
 '''
 
@@ -233,6 +250,8 @@ def hide_upstream_accounts() -> list:
     text, phones = ACCOUNT_CARD.subn("", text, count=1)
     tvs = text.count(ACCOUNT_CARD_TV)
     text = text.replace(ACCOUNT_CARD_TV, "")
+    text, ios_feedback = HELP_FEEDBACK_IOS.subn("", text, count=1)
+    text, mac_feedback = FEEDBACK_MAC.subn("", text, count=1)
     if text != before:
         path.write_text(text, encoding="utf-8")
     return [phones, tvs]
@@ -262,13 +281,16 @@ def arrange_settings_top() -> bool:
     text = path.read_text(encoding="utf-8")
     if "settingsTopTiles" in text:
         return False
-    for piece, name in ((ACCOUNTS_SECTION, "the accounts"), (PROFILES_SECTION, "Profiles"),
-                        (ICLOUD_SECTION, "iCloud Sync")):
-        if piece not in text:
-            raise SystemExit(f"App/SettingsView.swift: could not find {name}")
-        text = text.replace(piece, "", 1)
-    text = text.replace("            heroSection\n",
-                        "            heroSection\n\n" + TOP_SECTION + ACCOUNTS_SECTION, 1)
+    if text.count(PROFILES_ROW) != 2:
+        raise SystemExit("App/SettingsView.swift: could not find the Profiles rows")
+    if ICLOUD_SECTION not in text:
+        raise SystemExit("App/SettingsView.swift: could not find iCloud Sync")
+    if "                heroSection\n" not in text:
+        raise SystemExit("App/SettingsView.swift: could not find heroSection")
+    text = text.replace(PROFILES_ROW, "")
+    text = text.replace(ICLOUD_SECTION, "", 1)
+    text = text.replace("                heroSection\n",
+                        "                heroSection\n\n" + TOP_SECTION + ACCOUNTS_SECTION, 1)
     text = text.replace("    private var version: String? {\n",
                         TOP_TILES + "    private var version: String? {\n", 1)
     text = text + TOP_TILE_VIEW
@@ -299,16 +321,16 @@ REX_PALETTE = '''        // Rex: near-black pages, neutral charcoal panels, and 
 REX_STANDARD = "    static let standard = ColorTheme.classic\n"
 REX_RADIUS = "    static let radius: CGFloat = 12\n"
 REX_STORED = "        current = defaults.string(forKey: Self.key).flatMap(ColorTheme.init(rawValue:)) ?? .standard\n"
-REX_TINT = "    func body(content: Content) -> some View { content.tint(Brand.accent).preferredColorScheme(ColorThemes.shared.customScheme) }\n"
+REX_TINT = "            .preferredColorScheme(ColorThemes.shared.customScheme ?? (appearance == \"light\" ? .light : appearance == \"dark\" ? .dark : nil))\n"
 REX_MATERIAL = "                shape.fill(.ultraThinMaterial).overlay { if let tint = style.tint { shape.fill(tint) } }\n"
 REX_GLASS = "    public static let current = drawsGlass(model: ErrorReports.model)\n"
 
-CALENDAR_ANCHOR = '''        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
+# 1.8.40 put an Edit Layout button first in Discover's toolbar, so the anchor is the
+# search button itself now (it is the only ToolbarItem with a magnifying glass).
+CALENDAR_ANCHOR = '''            ToolbarItem(placement: .primaryAction) {
                 Button { searchShown = true } label: { Image(systemName: "text.magnifyingglass") }
 '''
-CALENDAR_NEW = '''        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
+CALENDAR_NEW = '''            ToolbarItem(placement: .primaryAction) {
                 Button { openRoute?(Route { AnyView(WatchCalendarView()) }) } label: { Image(systemName: "calendar") }
                     .accessibilityLabel(L10n.text("Following Calendar"))
                     .accessibilityIdentifier("discover.watchCalendar")
@@ -364,8 +386,7 @@ def rex_skin() -> list:
         done.append("migrate")
     if REX_TINT in text:
         text = text.replace(REX_TINT,
-                            "    func body(content: Content) -> some View { content.tint(Brand.accent)"
-                            ".preferredColorScheme(ColorThemes.shared.customScheme ?? .dark) }\n", 1)
+                            "            .preferredColorScheme(ColorThemes.shared.customScheme ?? .dark)\n", 1)
         done.append("dark")
     if text != before:
         path.write_text(text, encoding="utf-8")
