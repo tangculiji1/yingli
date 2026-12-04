@@ -75,7 +75,7 @@ jobs:
       # The packaged runtime comes back from the cache, so its host.jar goes stale
       # whenever the Java host version moves; sync the freshly built host in.
       - name: Sync Java host into packaged runtime
-      run: Scripts/sync-apple-javahost.sh iphoneos
+        run: Scripts/sync-apple-javahost.sh iphoneos
     
       # Builds the embedded JVM (openjdk/mobile, zero interpreter) plus libffi, Unicorn,
       # Capstone, Keystone and the JNI bindings, and packages build/AppleRuntime/iphoneos.
