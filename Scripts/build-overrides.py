@@ -83,101 +83,8 @@ UPDATE_CHANNEL = (
     " : Distribution.isAppStore ? .none : .direct }"
 )
 
-# 1.8.40 moved the account rows to the Sources tab, so there is no Accounts section in
-# Settings any more: it is put back under the new top cards, as before. The Profiles rows
-# and the iCloud switch live in other sections now and are matched where they are.
-ACCOUNTS_SECTION = '''                Section(L10n.text("Accounts")) {
-                    if store.extrasUnlocked {
-                        FormLink(symbol: "play.tv.fill", tint: .pink, title: L10n.text("Bilibili"), value: bilibiliSummary) { BilibiliAccountView() }
-                        FormLink(symbol: "music.note", tint: .black, title: L10n.text("Douyin"), value: douyinSummary) { DouyinAccountView() }
-                        ForEach(sourceSignIns, id: \\.signIn.id) { entry in
-                            FormLink(symbol: "play.rectangle.on.rectangle.fill", tint: .red, title: entry.signIn.name, value: entry.summary) { SourceAccountView(signIn: entry.signIn) }
-                        }
-                    }
-                    FormLink(symbol: "externaldrive.fill.badge.person.crop", tint: .brown, title: L10n.text("Cloud Drive Accounts"), value: cloudSummary) { CloudDriveView() }
-                }
-
-'''
-
-# The Profiles row, in the iPhone Library section and in the Mac section alike.
-PROFILES_ROW = '''                FormLink(symbol: "person.2.fill", tint: .teal, title: L10n.text("Profiles"), value: store.profile.title) { ProfilesView() }
-                    .settingsAnchor(.profiles)
-'''
-
-# The iCloud switch, in the non-iPhone section next to Trakt (the `if` stays).
-ICLOUD_SECTION = '''                Section {
-                    Toggle(isOn: $syncsWithICloud) {
-                        FormLabel(symbol: "icloud.fill", tint: .blue, title: L10n.text("iCloud Sync"))
-                    }
-                    .settingsSwitch()
-                    .onChange(of: syncsWithICloud) { _, on in store.cloudSync?.setEnabled(on) }
-                    .settingsAnchor(.iCloudSync)
-                } footer: {
-                    Text(SettingsNote.iCloud)
-                }
-'''
-
-TOP_SECTION = '''                Section {
-                    settingsTopTiles
-                } footer: {
-                    if store.profile.isMain { Text(SettingsNote.iCloud) }
-                }
-                .id("settings.profiles")
-
-'''
-
-TOP_TILES = '''    /// Profiles and iCloud Sync as the two cards under the app's name.
-    private var settingsTopTiles: some View {
-        HStack(spacing: 12) {
-            NavigationLink { ProfilesView() } label: {
-                SettingsTopTile(symbol: "person.2.fill", tint: .teal, title: L10n.text("Profiles"),
-                                status: store.profile.title, active: true)
-            }
-            .buttonStyle(PressableStyle())
-            Button {
-                syncsWithICloud.toggle()
-                store.cloudSync?.setEnabled(syncsWithICloud)
-            } label: {
-                SettingsTopTile(symbol: "icloud.fill", tint: .blue, title: L10n.text("iCloud Sync"),
-                                status: L10n.text(syncsWithICloud ? "In sync" : "Off"), active: syncsWithICloud)
-            }
-            .buttonStyle(PressableStyle())
-        }
-        .listRowInsets(EdgeInsets())
-        .listRowBackground(Color.clear)
-        .accessibilityIdentifier("settings.topTiles")
-    }
-
-'''
-
-TOP_TILE_VIEW = '''
-
-/// The card under the app's name: a symbol, its name and a status line of its own.
-private struct SettingsTopTile: View {
-    let symbol: String
-    let tint: Color
-    let title: String
-    let status: String
-    let active: Bool
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
-        VStack(alignment: .leading, spacing: 14) {
-            Image(systemName: symbol)
-                .font(.system(size: 29, weight: .semibold))
-                .foregroundStyle(tint)
-            Text(title).font(.title3.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
-            HStack(spacing: 7) {
-                Circle().fill(active ? Color.green : Color.gray.opacity(0.45)).frame(width: 9, height: 9)
-                Text(status).font(.footnote.weight(.medium)).foregroundStyle(.secondary).lineLimit(1)
-            }
-        }
-        .padding(18)
-        .frame(maxWidth: .infinity, minHeight: 128, alignment: .leading)
-        .background(SettingsStyle.rowFill, in: shape)
-        .contentShape(shape)
-    }
-}
-'''
+# Settings keeps the upstream 1.8.40 layout now: no top cards are added and no
+# Accounts section is put back. The Profiles rows and the iCloud switch stay where they are.
 
 LIVE_FEED = 'URL(string: "https://yingxia.getmegaportal.com/releases.json")!'
 DEAD_FEED = 'URL(string: "http://127.0.0.1:9/releases.json")!'
@@ -275,29 +182,6 @@ def turn_off_updates() -> list:
     return [channel, feed]
 
 
-def arrange_settings_top() -> bool:
-    """Profiles and iCloud Sync as two cards under the app's name, with the accounts right below."""
-    path = ROOT / "App/SettingsView.swift"
-    text = path.read_text(encoding="utf-8")
-    if "settingsTopTiles" in text:
-        return False
-    if text.count(PROFILES_ROW) != 2:
-        raise SystemExit("App/SettingsView.swift: could not find the Profiles rows")
-    if ICLOUD_SECTION not in text:
-        raise SystemExit("App/SettingsView.swift: could not find iCloud Sync")
-    if "                heroSection\n" not in text:
-        raise SystemExit("App/SettingsView.swift: could not find heroSection")
-    text = text.replace(PROFILES_ROW, "")
-    text = text.replace(ICLOUD_SECTION, "", 1)
-    text = text.replace("                heroSection\n",
-                        "                heroSection\n\n" + TOP_SECTION + ACCOUNTS_SECTION, 1)
-    text = text.replace("    private var version: String? {\n",
-                        TOP_TILES + "    private var version: String? {\n", 1)
-    text = text + TOP_TILE_VIEW
-    path.write_text(text, encoding="utf-8")
-    return True
-
-
 REX_CASE = '    case sunset = "Sunset", rose = "Rose", crimson = "Crimson", orchid = "Orchid", graphite = "Graphite"\n'
 REX_CASE_NEW = (REX_CASE
                 + "    /// Rex: near-black pages and a violet highlight, the look of Rex - All Your Media.\n"
@@ -321,7 +205,6 @@ REX_PALETTE = '''        // Rex: near-black pages, neutral charcoal panels, and 
 REX_STANDARD = "    static let standard = ColorTheme.classic\n"
 REX_RADIUS = "    static let radius: CGFloat = 12\n"
 REX_STORED = "        current = defaults.string(forKey: Self.key).flatMap(ColorTheme.init(rawValue:)) ?? .standard\n"
-REX_TINT = "            .preferredColorScheme(ColorThemes.shared.customScheme ?? (appearance == \"light\" ? .light : appearance == \"dark\" ? .dark : nil))\n"
 REX_MATERIAL = "                shape.fill(.ultraThinMaterial).overlay { if let tint = style.tint { shape.fill(tint) } }\n"
 REX_GLASS = "    public static let current = drawsGlass(model: ErrorReports.model)\n"
 
@@ -371,7 +254,7 @@ def rex_look() -> list:
 
 
 def rex_skin() -> list:
-    """Rex's chrome: the app stays dark, cards are flat instead of glassy, and the old default theme moves to Rex."""
+    """Rex's chrome: cards are flat instead of glassy, and the old default theme moves to Rex."""
     done = []
 
     path = ROOT / "App/ColorThemes.swift"
@@ -384,10 +267,6 @@ def rex_skin() -> list:
                             "        current = stored.map { $0 == .classic ? .rex : $0 } ?? .standard\n"
                             "        if stored == .classic { defaults.removeObject(forKey: Self.key) }\n", 1)
         done.append("migrate")
-    if REX_TINT in text:
-        text = text.replace(REX_TINT,
-                            "            .preferredColorScheme(ColorThemes.shared.customScheme ?? .dark)\n", 1)
-        done.append("dark")
     if text != before:
         path.write_text(text, encoding="utf-8")
 
@@ -422,6 +301,96 @@ def add_watch_calendar() -> bool:
     return True
 
 
+# The four shortcut tiles on the General row, and the plain SF Symbols they become.
+# The titles and destinations stay the same; only the coloured Kubai artwork goes.
+SHORTCUT_ICONS = (
+    ("k-play-cyan", "play.fill"),
+    ("k-sliders-indigo", "slider.horizontal.3"),
+    ("k-palette-purple", "paintpalette.fill"),
+    ("k-sparkles-indigo", "sparkles"),
+)
+
+# The three Library rows on iPhone, whose coloured tint becomes the plain foreground.
+# They are replaced only inside the iOS Library section: the Mac copy below it has the
+# same two rows, and a plain first-occurrence replace would eat those on a second run.
+LIBRARY_TINTS = (
+    ('FormLabel(symbol: "square.grid.2x2.fill", tint: .indigo, title: L10n.text("Sources & Accounts"))',
+     'FormLabel(symbol: "square.grid.2x2.fill", tint: .primary, title: L10n.text("Sources & Accounts"))'),
+    ('FormLink(symbol: "person.2.fill", tint: .teal, title: L10n.text("Profiles"), value: store.profile.title) { ProfilesView() }',
+     'FormLink(symbol: "person.2.fill", tint: .primary, title: L10n.text("Profiles"), value: store.profile.title) { ProfilesView() }'),
+    ('FormLink(symbol: "externaldrive.badge.timemachine", tint: .indigo, title: L10n.text("Backup & Restore"),',
+     'FormLink(symbol: "externaldrive.badge.timemachine", tint: .primary, title: L10n.text("Backup & Restore"),'),
+)
+
+# IconStyle is stored in eight places (the @AppStorage defaults) plus the fallback
+# in IconStyle.current and the standard value in the settings catalogue.
+ICON_STYLE_FILES = (
+    ("App/SettingsView.swift", "private var style = IconStyle.kubai", "private var style = IconStyle.symbols"),
+    ("App/AccountView.swift", "private var iconStyle = IconStyle.kubai", "private var iconStyle = IconStyle.symbols"),
+    ("App/MoreView.swift", "private var iconStyle = IconStyle.kubai", "private var iconStyle = IconStyle.symbols"),
+    ("App/SourcesLibraryView.swift", "private var style = IconStyle.kubai", "private var style = IconStyle.symbols"),
+)
+
+
+def recolor_settings_icons() -> list:
+    """The General tiles and the Library rows in black and white, and System Symbols as the default icon style."""
+    done = []
+
+    path = ROOT / "App/SettingsView.swift"
+    text = path.read_text(encoding="utf-8")
+    before = text
+    for old, new in SHORTCUT_ICONS:
+        text = text.replace(f'shortcut("{old}",', f'shortcut("{new}",', 1)
+    start = text.find("            #if os(iOS)\n            // The library and where it lives,")
+    end = text.find('            } header: {\n                Text(L10n.text("Library"))', start)
+    if start < 0 or end < 0:
+        raise SystemExit("App/SettingsView.swift: could not find the iOS Library section")
+    head, section, tail = text[:start], text[start:end], text[end:]
+    for old, new in LIBRARY_TINTS:
+        section = section.replace(old, new, 1)
+    text = head + section + tail
+    if text != before:
+        path.write_text(text, encoding="utf-8")
+        done.append("tiles")
+
+    changed_defaults = False
+    for name, old, new in ICON_STYLE_FILES:
+        path = ROOT / name
+        text = path.read_text(encoding="utf-8")
+        if old in text:
+            path.write_text(text.replace(old, new), encoding="utf-8")
+            changed_defaults = True
+    if changed_defaults:
+        done.append("defaults")
+
+    path = ROOT / "App/SourcesLibraryView.swift"
+    text = path.read_text(encoding="utf-8")
+    old = "UserDefaults.standard.string(forKey: key).flatMap(IconStyle.init(rawValue:)) ?? .kubai"
+    if old in text:
+        path.write_text(text.replace(old, "UserDefaults.standard.string(forKey: key).flatMap(IconStyle.init(rawValue:)) ?? .symbols"),
+                        encoding="utf-8")
+        done.append("fallback")
+
+    path = ROOT / "App/Agent/Tools/SettingsCatalog.swift"
+    text = path.read_text(encoding="utf-8")
+    old = "standard: IconStyle.kubai.rawValue,"
+    if old in text:
+        path.write_text(text.replace(old, "standard: IconStyle.symbols.rawValue,"), encoding="utf-8")
+        done.append("catalogue")
+    return done
+
+
+def dim_settings_glow() -> bool:
+    """The purple glow behind Settings is barely there in the light look, so the page reads as flat and pale."""
+    path = ROOT / "App/SettingsDashboard.swift"
+    text = path.read_text(encoding="utf-8")
+    old = "let strength = scheme == .dark ? 1.0 : 0.6"
+    if old not in text:
+        return False
+    path.write_text(text.replace(old, "let strength = scheme == .dark ? 1.0 : 0.15"), encoding="utf-8")
+    return True
+
+
 if __name__ == "__main__":
     print(f"renamed {rename_interface_strings()} strings")
     print("widened the file importer" if accept_any_file() else "file importer already widened")
@@ -431,12 +400,14 @@ if __name__ == "__main__":
     print(f"removed {phones} account/feedback block(s) and {tvs} on Apple TV")
     channel, feed = turn_off_updates()
     print(f"update checks off (channel {channel}, feed {feed})")
-    print("Profiles and iCloud Sync now sit as cards under the name"
-          if arrange_settings_top() else "top of Settings already arranged")
     look = rex_look()
     print(f"Rex look applied ({', '.join(look)})" if look else "Rex look already applied")
     skin = rex_skin()
     print(f"Rex chrome applied ({', '.join(skin)})" if skin else "Rex chrome already applied")
+    icons = recolor_settings_icons()
+    print(f"Settings icons recoloured ({', '.join(icons)})" if icons else "Settings icons already recoloured")
+    glow = dim_settings_glow()
+    print("Settings glow dimmed" if glow else "Settings glow already dimmed")
     print("Discover's toolbar opens the following calendar"
           if add_watch_calendar() else "Discover's toolbar already has the calendar")
 
