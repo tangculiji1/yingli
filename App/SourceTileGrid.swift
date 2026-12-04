@@ -1,9 +1,10 @@
 import SwiftUI
 import TVCore
 
-/// The sources as tiles in Global Search's idle state: switching the current source lives
-/// here now, not on Watch Now. A tile shows the source's icon and name, its engine, and how
+/// The sources as tiles in the library: switching the current source lives
+/// here, not on Watch Now. A tile shows the source's icon and name, its engine, and how
 /// long ago it last answered; tapping it makes it the source Watch Now shows.
+/// The grid reads the live subscription, so a source added later appears on its own.
 struct SourceTileGrid: View {
     @Environment(Store.self) private var store
     /// The source Watch Now shows (`RecommendationsView` reads the same key, so it follows).
@@ -21,19 +22,16 @@ struct SourceTileGrid: View {
 
     var body: some View {
         if !sites.isEmpty {
-            VStack(alignment: .leading, spacing: 12) {
-                Text(L10n.text("Sources")).font(.title3.weight(.bold))
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-                    ForEach(sites) { site in
-                        SourceTile(site: site, config: config, chosen: site.key == current?.key) {
-                            // A new key restarts RecommendationsView's load task, so a
-                            // quick run of taps only ever finishes the last one.
-                            sourceKey = site.key
-                        }
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+                ForEach(sites) { site in
+                    SourceTile(site: site, config: config, chosen: site.key == current?.key) {
+                        // A new key restarts RecommendationsView's load task, so a
+                        // quick run of taps only ever finishes the last one.
+                        sourceKey = site.key
                     }
                 }
             }
-            .accessibilityIdentifier("search.sourceTiles")
+            .accessibilityIdentifier("library.sourceTiles")
         }
     }
 }
@@ -79,7 +77,7 @@ private struct SourceTile: View {
         .tileButton()
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(site.name), \(site.compatibility)")
-        .accessibilityIdentifier("search.sourceTile." + site.key)
+        .accessibilityIdentifier("library.sourceTile." + site.key)
     }
 
     /// How long ago the source last answered, or that it has not been asked yet.

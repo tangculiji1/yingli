@@ -720,150 +720,13 @@ def silence_dead_feed_checks() -> bool:
     return True
 
 
-# The sources as tiles in Global Search's idle state, where switching the current source
-# lives now: the tiles go at the top of the empty field, above Recent Searches.
-SOURCE_TILES_IDLE = """            } else {
-                // Not while the chart is turned off: its "Show Trending Searches" row stands in its place, and the chart
-"""
-SOURCE_TILES_NEW = """            } else {
-                // The sources, as tiles: switching the current source lives here now, not on Watch Now.
-                if let config = store.subscription {
-                    SourceTileGrid(config: config)
-                }
-                // Not while the chart is turned off: its "Show Trending Searches" row stands in its place, and the chart
-"""
-
-
-def add_source_tiles() -> bool:
-    """The sources as tiles in Global Search's idle state, where switching lives now."""
-    if not (ROOT / "App/SourceTileGrid.swift").exists():
-        raise SystemExit("App/SourceTileGrid.swift is missing")
-    path = ROOT / "App/DiscoveryView.swift"
-    text = path.read_text(encoding="utf-8")
-    if "SourceTileGrid(config:" in text:
-        return False
-    if SOURCE_TILES_IDLE not in text:
-        raise SystemExit("App/DiscoveryView.swift: could not find the idle state")
-    path.write_text(text.replace(SOURCE_TILES_IDLE, SOURCE_TILES_NEW, 1), encoding="utf-8")
-    return True
-
-
-# The source picker on Watch Now's recommendations: the capsule and its switch go, and the
-# heading stays; Refresh stays at the end of the line.
-PHONE_RAILS_HEADER = """            // One line: the source and its switch stand in for the heading (#997), with Refresh at the end.
-            HStack(spacing: 8) {
-                if fixedSite == nil, let site, sites.count > 1, openRoute != nil {
-                    sourcePickerButton(site)
-                } else {
-                    Text(L10n.text("Recommendations")).font(.system(size: DiscoverLayout.heading, weight: .semibold)).lineLimit(1)
-                }
-"""
-PHONE_RAILS_NEW = """            // One line: the heading, with Refresh at the end. The source switch lives in Global Search now.
-            HStack(spacing: 8) {
-                Text(L10n.text("Recommendations")).font(.system(size: DiscoverLayout.heading, weight: .semibold)).lineLimit(1)
-"""
-
-
-def remove_watch_now_source_switch() -> bool:
-    """Watch Now's recommendations lose their source picker; Global Search has it now."""
-    path = ROOT / "App/DiscoveryView.swift"
-    text = path.read_text(encoding="utf-8")
-    if "The source switch lives in Global Search now" in text:
-        return False
-    if PHONE_RAILS_HEADER not in text:
-        raise SystemExit("App/DiscoveryView.swift: could not find the recommendations header")
-    path.write_text(text.replace(PHONE_RAILS_HEADER, PHONE_RAILS_NEW, 1), encoding="utf-8")
-    return True
-
-
-GLOBAL_SEARCH_BUTTON = """            ToolbarItem(placement: .primaryAction) {
-                Button {
-                    // Opened as a page on Discover's own stack, so Back returns here: Global Search
-                    // has no tab any more, and the More stack's back button would only lead to More.
-                    // No back section: the pushed page's own back button is the way back.
-                    store.sectionBeforeSearch = nil
-                    openRoute?(Route { AnyView(GlobalSearchView()) })
-                } label: { Image(systemName: "magnifyingglass") }
-                    .accessibilityLabel(L10n.text("Global Search"))
-                    .accessibilityIdentifier("discover.globalSearch")
-            }
-"""
-
-
-def add_global_search_button() -> bool:
-    """A Global Search button in Discover's toolbar, opening search on Discover's stack."""
-    path = ROOT / "App/DiscoverView.swift"
-    text = path.read_text(encoding="utf-8")
-    if "discover.globalSearch" in text:
-        return False
-    if CALENDAR_ANCHOR not in text:
-        raise SystemExit("App/DiscoverView.swift: could not find the toolbar")
-    path.write_text(text.replace(CALENDAR_ANCHOR, GLOBAL_SEARCH_BUTTON + CALENDAR_ANCHOR, 1), encoding="utf-8")
-    return True
-
-
-# Watch Now shows only Continue Watching and the current source's recommendations: the
-# other sections live on their own pages now, and Live TV has its own tab.
-WATCH_NOW_ROWS = """        // In the viewer's order, with the sources they added (#3808).
-        ForEach(store.watchNowRows(config, shown: sections)) { row in
-"""
-WATCH_NOW_ROWS_NEW = """        // Only Continue Watching and the current source's recommendations: the other
-        // sections live on their own pages now, and Live TV has its own tab.
-        ForEach(store.watchNowRows(config, shown: sections).filter { row in
-            if case .section(let section) = row { return section == .continueWatching || section == .recommendations }
-            return false
-        }) { row in
-"""
-JUMP_MENU = """        let others = store.watchNowRows(config, shown: sections).compactMap { row -> HomeSection? in
-"""
-JUMP_MENU_NEW = """        let others = store.watchNowRows(config, shown: sections).filter { row in
-            if case .section(let section) = row { return section == .continueWatching || section == .recommendations }
-            return false
-        }.compactMap { row -> HomeSection? in
-"""
-CLASSIC_ROWS = """                // In the viewer's order, with the sources they added (#3808).
-                ForEach(store.watchNowRows(config, shown: shownSections)) { row in
-"""
-CLASSIC_ROWS_NEW = """                // Only Continue Watching and the current source's recommendations: the other
-                // sections live on their own pages now, and Live TV has its own tab.
-                ForEach(store.watchNowRows(config, shown: shownSections).filter { row in
-                    if case .section(let section) = row { return section == .continueWatching || section == .recommendations }
-                    return false
-                }) { row in
-"""
-
-
-def filter_watch_now_rows() -> list:
-    """Watch Now shows only Continue Watching and the current source's recommendations."""
-    done = []
-    path = ROOT / "App/WatchNowPhone.swift"
-    text = path.read_text(encoding="utf-8")
-    if "section == .continueWatching || section == .recommendations" not in text:
-        if WATCH_NOW_ROWS not in text:
-            raise SystemExit("App/WatchNowPhone.swift: could not find the rows")
-        text = text.replace(WATCH_NOW_ROWS, WATCH_NOW_ROWS_NEW, 1)
-        if JUMP_MENU not in text:
-            raise SystemExit("App/WatchNowPhone.swift: could not find the jump menu")
-        text = text.replace(JUMP_MENU, JUMP_MENU_NEW, 1)
-        path.write_text(text, encoding="utf-8")
-        done.append("phone")
-    path = ROOT / "App/HomeView.swift"
-    text = path.read_text(encoding="utf-8")
-    if "section == .continueWatching || section == .recommendations" not in text:
-        if CLASSIC_ROWS not in text:
-            raise SystemExit("App/HomeView.swift: could not find the sections")
-        path.write_text(text.replace(CLASSIC_ROWS, CLASSIC_ROWS_NEW, 1), encoding="utf-8")
-        done.append("classic")
-    return done
-
-
 LAST_SUCCESS_ANCHOR = """        return record.lastSuccess == nil ? .unknown : .healthy
     }
 """
 LAST_SUCCESS_NEW = """        return record.lastSuccess == nil ? .unknown : .healthy
     }
 
-    /// When this source last answered, for the source tiles in Global Search.
+    /// When this source last answered, for the source tiles in the library.
     public func lastSuccess(_ site: Site, origin: URL) -> Date? {
         records[Self.key(site, origin: origin)]?.lastSuccess
     }
@@ -881,64 +744,160 @@ def add_source_last_success() -> bool:
     path.write_text(text.replace(LAST_SUCCESS_ANCHOR, LAST_SUCCESS_NEW, 1), encoding="utf-8")
     return True
 
-
-# Global Search leaves the phone's tab bar: it opens from Discover's toolbar and lives in
-# More, so the bar never takes it however a stored order reads, while More keeps it for the
-# stack that opens it. The iPad sidebar keeps it: it never used the tab bar.
-STANDARD_TABS = "    static let standard = PhoneTabs(bar: [.home, .discover, .live, .search], more: [.music, .manga, .novels, .sites, .files, .history, .favorites, .downloads, .incognito, .messages, .settings])\n"
-STANDARD_TABS_NEW = "    static let standard = PhoneTabs(bar: [.home, .discover, .live], more: [.search, .music, .manga, .novels, .sites, .files, .history, .favorites, .downloads, .incognito, .messages, .settings])\n"
-ARRANGED = """    func arranged(slots: Int, hiding hidden: [AppSection] = []) -> PhoneTabs {
-        let all = (bar + more).filter { !hidden.contains($0) }
-        let places = bar.count < Self.barSlots || trimmed ? min(bar.count, slots) : slots
-        return PhoneTabs(bar: Array(all.prefix(places)), more: Array(all.dropFirst(places)))
-    }
-"""
-ARRANGED_NEW = """    /// Global Search has no tab: it opens from Discover's toolbar and lives in More, so the
-    /// bar never takes it however a stored order reads, while More keeps it for the stack.
-    func withoutSearch() -> PhoneTabs {
-        PhoneTabs(bar: bar.filter { $0 != .search }, more: more.filter { $0 != .search }, trimmed: trimmed)
-    }
-
-    func arranged(slots: Int, hiding hidden: [AppSection] = []) -> PhoneTabs {
-        let all = (bar + more).filter { !hidden.contains($0) }
-        let places = bar.count < Self.barSlots || trimmed ? min(bar.count, slots) : slots
-        // Global Search has no tab: it opens from Discover's toolbar and lives in More. The bar
-        // keeps its other places as they were; dropping Search does not pull the top of More up.
-        let bar = Array(all.prefix(places)).filter { $0 != .search }
-        return PhoneTabs(bar: bar, more: all.filter { !bar.contains($0) })
-    }
-"""
-EDITOR_TABS = """            TabBarEditor(tabs: PhoneTabs(stored: storedTabs).arranged(slots: slots, hiding: store.hiddenSections),
-"""
-EDITOR_TABS_NEW = """            TabBarEditor(tabs: PhoneTabs(stored: storedTabs).arranged(slots: slots, hiding: store.hiddenSections).withoutSearch(),
-"""
-EDITOR_STANDARD = """        standard = PhoneTabs.standard.arranged(slots: slots)
-"""
-EDITOR_STANDARD_NEW = """        standard = PhoneTabs.standard.arranged(slots: slots).withoutSearch()
-"""
+# The library tab: a new section for the sources, as tiles. It lives in the phone's
+# tab bar (five places now) and is phone-only, like Messages: the iPad sidebar keeps
+# its sections, and the Mac sidebar is a fixed list.
+LIBRARY_ENUM = '    case home = "Watch Now", discover = "Discover", live = "Live TV", music = "Music", manga = "Manga", novels = "Novels", search = "Global Search", sites = "Sources", files = "Cloud Files", favorites = "Favorites", history = "Playback History", downloads = "Downloads", settings = "Settings", more = "More"\n'
+LIBRARY_ENUM_NEW = '    case home = "Watch Now", discover = "Discover", live = "Live TV", music = "Music", manga = "Manga", novels = "Novels", search = "Global Search", sites = "Sources", files = "Cloud Files", favorites = "Favorites", history = "Playback History", downloads = "Downloads", settings = "Settings", more = "More", library = "Resource Library"\n'
+LIBRARY_ICON = '        case .sites: "square.grid.2x2.fill"\n'
+LIBRARY_ICON_NEW = '        case .sites: "square.grid.2x2.fill"\n        case .library: "externaldrive.fill"\n'
+LIBRARY_PAGE = '        case .sites: SourcesLibraryView()\n'
+LIBRARY_PAGE_NEW = '        case .sites: SourcesLibraryView()\n        case .library: SourceLibraryView()\n'
 
 
-def remove_search_tab() -> list:
-    """Global Search leaves the phone's tab bar: it opens from Discover's toolbar and lives in More."""
+def add_library_section() -> list:
+    """The library section: a new AppSection with its icon and its page."""
+    done = []
+    path = ROOT / "App/RootView.swift"
+    text = path.read_text(encoding="utf-8")
+    if 'library = "Resource Library"' not in text:
+        if LIBRARY_ENUM not in text:
+            raise SystemExit("App/RootView.swift: could not find the AppSection cases")
+        text = text.replace(LIBRARY_ENUM, LIBRARY_ENUM_NEW, 1)
+        done.append("case")
+    if 'case .library: "externaldrive.fill"' not in text:
+        if LIBRARY_ICON not in text:
+            raise SystemExit("App/RootView.swift: could not find the section icons")
+        text = text.replace(LIBRARY_ICON, LIBRARY_ICON_NEW, 1)
+        done.append("icon")
+    if "case .library: SourceLibraryView()" not in text:
+        if LIBRARY_PAGE not in text:
+            raise SystemExit("App/RootView.swift: could not find the section pages")
+        text = text.replace(LIBRARY_PAGE, LIBRARY_PAGE_NEW, 1)
+        done.append("page")
+    if done:
+        path.write_text(text, encoding="utf-8")
+    return done
+
+
+LIBRARY_TINT = '        case .sites: Color(red: 0.60, green: 0.46, blue: 1.0)\n'
+LIBRARY_TINT_NEW = '        case .sites: Color(red: 0.60, green: 0.46, blue: 1.0)\n        case .library: Color(red: 0.72, green: 0.52, blue: 0.28)\n'
+LIBRARY_KUBAI = '        case .sites: "k-grid-violet"\n'
+LIBRARY_KUBAI_NEW = '        case .sites: "k-grid-violet"\n        case .library: "k-grid-violet"\n'
+
+
+def add_library_glyphs() -> list:
+    """The library's tile colour and artwork on its More tile."""
     done = []
     path = ROOT / "App/MoreView.swift"
     text = path.read_text(encoding="utf-8")
-    if STANDARD_TABS in text:
-        text = text.replace(STANDARD_TABS, STANDARD_TABS_NEW, 1)
-        done.append("standard")
-    if "func withoutSearch()" not in text:
-        if ARRANGED not in text:
-            raise SystemExit("App/MoreView.swift: could not find the tab arrangement")
-        text = text.replace(ARRANGED, ARRANGED_NEW, 1)
-        done.append("arranged")
-    if EDITOR_TABS in text:
-        text = text.replace(EDITOR_TABS, EDITOR_TABS_NEW, 1)
-        done.append("editor")
-    if EDITOR_STANDARD in text:
-        text = text.replace(EDITOR_STANDARD, EDITOR_STANDARD_NEW, 1)
-        done.append("reset")
+    if 'case .library: Color(red: 0.72, green: 0.52, blue: 0.28)' not in text:
+        if LIBRARY_TINT not in text:
+            raise SystemExit("App/MoreView.swift: could not find the section tints")
+        text = text.replace(LIBRARY_TINT, LIBRARY_TINT_NEW, 1)
+        done.append("tint")
+    if 'case .library: "k-grid-violet"' not in text:
+        if LIBRARY_KUBAI not in text:
+            raise SystemExit("App/MoreView.swift: could not find the section artwork")
+        text = text.replace(LIBRARY_KUBAI, LIBRARY_KUBAI_NEW, 1)
+        done.append("artwork")
     if done:
         path.write_text(text, encoding="utf-8")
+    return done
+
+
+LIBRARY_SLOTS = "    static let barSlots = 4\n"
+LIBRARY_SLOTS_NEW = "    static let barSlots = 5\n"
+LIBRARY_STANDARD = "    static let standard = PhoneTabs(bar: [.home, .discover, .live, .search], more: [.music, .manga, .novels, .sites, .files, .history, .favorites, .downloads, .incognito, .messages, .settings])\n"
+LIBRARY_STANDARD_NEW = "    static let standard = PhoneTabs(bar: [.home, .discover, .live, .library, .search], more: [.music, .manga, .novels, .sites, .files, .history, .favorites, .downloads, .incognito, .messages, .settings])\n"
+LIBRARY_INSERT_ANCHOR = """        // Add Discover once to an existing installation's visible tabs. Preserve their relative
+        // order; arranged(slots:) carries the last tab into More when the bar is full.
+        if !(halves[0] + halves[1]).contains(.discover) { bar.insert(.discover, at: min(1, bar.count)) }
+"""
+LIBRARY_INSERT_NEW = """        // Add Discover once to an existing installation's visible tabs. Preserve their relative
+        // order; arranged(slots:) carries the last tab into More when the bar is full.
+        if !(halves[0] + halves[1]).contains(.discover) { bar.insert(.discover, at: min(1, bar.count)) }
+        // Add the library once to an existing installation's visible tabs, after Live TV: the
+        // bar has five places now, and the sources live there.
+        if !(halves[0] + halves[1]).contains(.library) { bar.insert(.library, at: min(3, bar.count)) }
+"""
+LIBRARY_SIDEBAR = "        return order.filter { $0 != .messages && !hidden.contains($0) }\n"
+LIBRARY_SIDEBAR_NEW = "        // The library is a phone tab only, like Messages: the iPad sidebar keeps its sections.\n        return order.filter { $0 != .messages && $0 != .library && !hidden.contains($0) }\n"
+LIBRARY_FOOTER_FOUR = '"Drag to reorder. Up to four sections fit in the tab bar; the rest stay in More."'
+LIBRARY_FOOTER_FIVE = '"Drag to reorder. Up to five sections fit in the tab bar; the rest stay in More."'
+LIBRARY_FOOTER_DUO_FOUR = '"Drag to reorder. Up to seven sections fit in the tab bar here, and four when the phone is closed; the rest stay in More."'
+LIBRARY_FOOTER_DUO_FIVE = '"Drag to reorder. Up to seven sections fit in the tab bar here, and five when the phone is closed; the rest stay in More."'
+
+
+def add_library_tab() -> list:
+    """The library tab in the phone's bar: five places now, the library after Live TV."""
+    done = []
+    path = ROOT / "App/MoreView.swift"
+    text = path.read_text(encoding="utf-8")
+    if "static let barSlots = 5" not in text:
+        if LIBRARY_SLOTS not in text:
+            raise SystemExit("App/MoreView.swift: could not find the tab bar places")
+        text = text.replace(LIBRARY_SLOTS, LIBRARY_SLOTS_NEW, 1)
+        done.append("places")
+    if ".library, .search]" not in text:
+        if LIBRARY_STANDARD not in text:
+            raise SystemExit("App/MoreView.swift: could not find the standard tabs")
+        text = text.replace(LIBRARY_STANDARD, LIBRARY_STANDARD_NEW, 1)
+        done.append("standard")
+    if "bar.insert(.library, at: min(3, bar.count))" not in text:
+        if LIBRARY_INSERT_ANCHOR not in text:
+            raise SystemExit("App/MoreView.swift: could not find the stored tab migration")
+        text = text.replace(LIBRARY_INSERT_ANCHOR, LIBRARY_INSERT_NEW, 1)
+        done.append("migration")
+    if "$0 != .library" not in text:
+        if LIBRARY_SIDEBAR not in text:
+            raise SystemExit("App/MoreView.swift: could not find the sidebar sections")
+        text = text.replace(LIBRARY_SIDEBAR, LIBRARY_SIDEBAR_NEW, 1)
+        done.append("sidebar")
+    if LIBRARY_FOOTER_FIVE not in text:
+        if LIBRARY_FOOTER_FOUR not in text:
+            raise SystemExit("App/MoreView.swift: could not find the tab bar editor note")
+        text = text.replace(LIBRARY_FOOTER_FOUR, LIBRARY_FOOTER_FIVE, 1)
+        done.append("note")
+    if LIBRARY_FOOTER_DUO_FIVE not in text:
+        if LIBRARY_FOOTER_DUO_FOUR not in text:
+            raise SystemExit("App/MoreView.swift: could not find the wide tab bar editor note")
+        text = text.replace(LIBRARY_FOOTER_DUO_FOUR, LIBRARY_FOOTER_DUO_FIVE, 1)
+        done.append("wide note")
+    if done:
+        path.write_text(text, encoding="utf-8")
+    return done
+
+
+# New words the library tab needs: its name, its group heading, and the editor notes that
+# now count five places. English needs no entry: the key is the text.
+LIBRARY_STRINGS = (
+    ("Resource Library", "資源庫", "资源库"),
+    ("Library Sources", "來源", "来源"),
+    ("Drag to reorder. Up to five sections fit in the tab bar; the rest stay in More.",
+     "拖移即可調整順序。標籤列最多放五項，其餘的留在「更多」中。",
+     "拖动即可调整顺序。标签栏最多放五项，其余的留在“更多”中。"),
+    ("Drag to reorder. Up to seven sections fit in the tab bar here, and five when the phone is closed; the rest stay in More.",
+     "拖移即可調整順序。這裡的標籤列最多放七項，闔上時放五項，其餘的留在「更多」中。",
+     "拖动即可调整顺序。这里的标签栏最多放七项，合上时放五项，其余的留在“更多”中。"),
+)
+
+
+def localize_library() -> list:
+    """The library's words in Traditional and Simplified Chinese."""
+    done = []
+    for locale, column in (("zh-Hant", 1), ("zh-Hans", 2)):
+        path = ROOT / f"Sources/TVCore/Resources/{locale}.lproj/Localizable.strings"
+        text = path.read_text(encoding="utf-8")
+        before = text
+        for key, hant, hans in LIBRARY_STRINGS:
+            if f'"{key}"' not in text:
+                if not text.endswith("\n"):
+                    text += "\n"
+                text += f'"{key}" = "{hant if column == 1 else hans}";\n'
+        if text != before:
+            path.write_text(text, encoding="utf-8")
+            done.append(locale)
     return done
 
 
@@ -973,13 +932,13 @@ if __name__ == "__main__":
     print("Dead feed checks silenced" if quiet else "Dead feed checks already silenced")
     print("Discover's toolbar opens the following calendar"
           if add_watch_calendar() else "Discover's toolbar already has the calendar")
-    print("Source tiles added to Global Search" if add_source_tiles() else "Source tiles already in Global Search")
-    print("Watch Now's source switch removed" if remove_watch_now_source_switch() else "Watch Now's source switch already removed")
-    print("Global Search button added to Discover's toolbar"
-          if add_global_search_button() else "Discover's toolbar already has Global Search")
-    rows = filter_watch_now_rows()
-    print(f"Watch Now filtered ({', '.join(rows)})" if rows else "Watch Now already filtered")
     print("Source last-answer lookup added" if add_source_last_success() else "Source last-answer lookup already there")
-    tabs = remove_search_tab()
-    print(f"Search tab removed ({', '.join(tabs)})" if tabs else "Search tab already removed")
+    section = add_library_section()
+    print(f"Library section added ({', '.join(section)})" if section else "Library section already there")
+    glyphs = add_library_glyphs()
+    print(f"Library glyphs added ({', '.join(glyphs)})" if glyphs else "Library glyphs already there")
+    tab = add_library_tab()
+    print(f"Library tab added ({', '.join(tab)})" if tab else "Library tab already there")
+    words = localize_library()
+    print(f"Library words added ({', '.join(words)})" if words else "Library words already there")
 
