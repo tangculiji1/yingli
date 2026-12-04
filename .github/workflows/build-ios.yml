@@ -54,7 +54,10 @@ jobs:
             build/AppleRuntime
           key: ios-native-v1
 
-      - name: Build FFmpeg
+      # Snapshot pushes strip the executable bit from scripts; restore it.
+      - name: Make scripts executable
+              run: chmod +x Scripts/*.sh
+              - name: Build FFmpeg
         run: Scripts/build-apple-ffmpeg.sh
 
       - name: Build libass
