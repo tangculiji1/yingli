@@ -1,7 +1,7 @@
 import SwiftUI
 import TVCore
 
-/// The sources as tiles, on their own tab: switching the current source lives here.
+/// The sources as tiles, opened from the switch on Watch Now: switching the current source lives here.
 /// A tile shows the source's icon and name, its engine, and how long ago it last answered;
 /// tapping it makes it the source Watch Now shows. New sources appear here on their own:
 /// the grid reads the live subscription from the store, so adding a source refreshes it.

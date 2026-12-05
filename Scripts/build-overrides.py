@@ -327,6 +327,33 @@ def add_global_search_button() -> bool:
     return True
 
 
+# The switch beside the source capsule on Watch Now opens the library (the source tiles)
+# instead of the Sources page: choosing a tile switches the source and comes back here,
+# as picking a source on the Sources page does. The capsule itself still opens the
+# current source's own page, and pickSource() stays for tvOS.
+SWITCH_BUTTON_OLD = """            Button { pickSource(site) } label: {
+"""
+SWITCH_BUTTON_NEW = """            Button { openRoute?(Route { AnyView(SectionPage(section: .library).tvDefaultControls()) }) } label: {
+"""
+SWITCH_DOC_OLD = "    /// The chosen source as a capsule that opens it, and a switch beside it that opens the Sources page to choose another.\n"
+SWITCH_DOC_NEW = "    /// The chosen source as a capsule that opens it, and a switch beside it that opens the library to choose another.\n"
+
+
+def open_library_from_switch() -> bool:
+    """The switch beside the source capsule on Watch Now opens the library."""
+    path = ROOT / "App/DiscoveryView.swift"
+    text = path.read_text(encoding="utf-8")
+    if "SectionPage(section: .library)" in text:
+        return False
+    if SWITCH_BUTTON_OLD not in text:
+        raise SystemExit("App/DiscoveryView.swift: could not find the source switch button")
+    text = text.replace(SWITCH_BUTTON_OLD, SWITCH_BUTTON_NEW, 1)
+    if SWITCH_DOC_OLD in text:
+        text = text.replace(SWITCH_DOC_OLD, SWITCH_DOC_NEW, 1)
+    path.write_text(text, encoding="utf-8")
+    return True
+
+
 # The four shortcut tiles on the General row, and the plain SF Symbols they become.
 # The titles and destinations stay the same; only the coloured Kubai artwork goes.
 SHORTCUT_ICONS = (
@@ -967,15 +994,17 @@ LIBRARY_STANDARD = "    static let standard = PhoneTabs(bar: [.home, .discover, 
 LIBRARY_STANDARD_NEW = "    static let standard = PhoneTabs(bar: [.home, .discover, .live, .library, .search], more: [.music, .manga, .novels, .sites, .files, .history, .favorites, .downloads, .incognito, .messages, .settings])\n"
 # #92: four places again, and Global Search lives in More, not the bar.
 LIBRARY_STANDARD_92 = "    static let standard = PhoneTabs(bar: [.home, .discover, .live, .library], more: [.search, .music, .manga, .novels, .sites, .files, .history, .favorites, .downloads, .incognito, .messages, .settings])\n"
-LIBRARY_INSERT_ANCHOR = """        // Add Discover once to an existing installation's visible tabs. Preserve their relative
-        // order; arranged(slots:) carries the last tab into More when the bar is full.
-        if !(halves[0] + halves[1]).contains(.discover) { bar.insert(.discover, at: min(1, bar.count)) }
-"""
-LIBRARY_INSERT_NEW = """        // Add Discover once to an existing installation's visible tabs. Preserve their relative
-        // order; arranged(slots:) carries the last tab into More when the bar is full.
-        if !(halves[0] + halves[1]).contains(.discover) { bar.insert(.discover, at: min(1, bar.count)) }
-        // Add the library once to an existing installation's visible tabs, after Live TV: the
+# #96: three places, and the library has no tab at all: it opens from the switch on
+# Watch Now. Global Search is not in More any more either.
+LIBRARY_STANDARD_96 = "    static let standard = PhoneTabs(bar: [.home, .discover, .live], more: [.music, .manga, .novels, .sites, .files, .history, .favorites, .downloads, .incognito, .messages, .settings])\n"
+# The migration the #91/#92 script inserted: the library no longer migrates into the
+# bar, so a tree it already touched has the insert and its note taken back out.
+LIBRARY_MIGRATION_FOUR = """        // Add the library once to an existing installation's visible tabs, after Live TV: the
         // bar has four places now, and the sources live there.
+        if !(halves[0] + halves[1]).contains(.library) { bar.insert(.library, at: min(3, bar.count)) }
+"""
+LIBRARY_MIGRATION_FIVE = """        // Add the library once to an existing installation's visible tabs, after Live TV: the
+        // bar has five places now, and the sources live there.
         if !(halves[0] + halves[1]).contains(.library) { bar.insert(.library, at: min(3, bar.count)) }
 """
 LIBRARY_SIDEBAR = "        return order.filter { $0 != .messages && !hidden.contains($0) }\n"
@@ -987,8 +1016,8 @@ LIBRARY_FOOTER_DUO_FIVE = '"Drag to reorder. Up to seven sections fit in the tab
 
 
 def add_library_tab() -> list:
-    """The library tab in the phone's bar: four places, the library after Live TV, and
-    Global Search lives in More, not the bar."""
+    """The library has no tab: three places in the phone's bar, and it opens from the
+    switch beside the source capsule on Watch Now."""
     done = []
     path = ROOT / "App/MoreView.swift"
     text = path.read_text(encoding="utf-8")
@@ -996,22 +1025,26 @@ def add_library_tab() -> list:
         # A tree the #91 script already touched: the bar is back to four places.
         text = text.replace(LIBRARY_SLOTS_NEW, LIBRARY_SLOTS, 1)
         done.append("places")
-    if LIBRARY_STANDARD_92 not in text:
+    if LIBRARY_STANDARD_96 not in text:
         if LIBRARY_STANDARD in text:
-            text = text.replace(LIBRARY_STANDARD, LIBRARY_STANDARD_92, 1)
+            text = text.replace(LIBRARY_STANDARD, LIBRARY_STANDARD_96, 1)
         elif LIBRARY_STANDARD_NEW in text:
-            text = text.replace(LIBRARY_STANDARD_NEW, LIBRARY_STANDARD_92, 1)
+            text = text.replace(LIBRARY_STANDARD_NEW, LIBRARY_STANDARD_96, 1)
+        elif LIBRARY_STANDARD_92 in text:
+            text = text.replace(LIBRARY_STANDARD_92, LIBRARY_STANDARD_96, 1)
         else:
             raise SystemExit("App/MoreView.swift: could not find the standard tabs")
         done.append("standard")
-    if "bar.insert(.library, at: min(3, bar.count))" not in text:
-        if LIBRARY_INSERT_ANCHOR not in text:
-            raise SystemExit("App/MoreView.swift: could not find the stored tab migration")
-        text = text.replace(LIBRARY_INSERT_ANCHOR, LIBRARY_INSERT_NEW, 1)
+    if "bar.insert(.library, at: min(3, bar.count))" in text:
+        # A tree the #91/#92 script already touched: the library no longer migrates into
+        # the bar, so the insert and its note come back out.
+        if LIBRARY_MIGRATION_FOUR in text:
+            text = text.replace(LIBRARY_MIGRATION_FOUR, "", 1)
+        elif LIBRARY_MIGRATION_FIVE in text:
+            text = text.replace(LIBRARY_MIGRATION_FIVE, "", 1)
+        else:
+            raise SystemExit("App/MoreView.swift: could not find the library tab migration")
         done.append("migration")
-    if "the bar has five places now" in text:
-        text = text.replace("the bar has five places now", "the bar has four places now", 1)
-        done.append("migration note")
     if "$0 != .library" not in text:
         if LIBRARY_SIDEBAR not in text:
             raise SystemExit("App/MoreView.swift: could not find the sidebar sections")
@@ -1029,16 +1062,17 @@ def add_library_tab() -> list:
     return done
 
 
-# Global Search leaves the phone's tab bar: it opens from Discover's toolbar and lives in
-# More, so the bar never takes it however a stored order reads, while More keeps it for the
-# stack that opens it. The iPad sidebar keeps it: it never used the tab bar.
+# Global Search and the library leave the phone's tab bar and More: Search opens from
+# Discover's toolbar, the library from the switch on Watch Now. Neither is offered in
+# the tab bar editor any more. The iPad sidebar keeps neither either.
 ARRANGED = """    func arranged(slots: Int, hiding hidden: [AppSection] = []) -> PhoneTabs {
         let all = (bar + more).filter { !hidden.contains($0) }
         let places = bar.count < Self.barSlots || trimmed ? min(bar.count, slots) : slots
         return PhoneTabs(bar: Array(all.prefix(places)), more: Array(all.dropFirst(places)))
     }
 """
-ARRANGED_NEW = """    /// Global Search has no tab: it opens from Discover's toolbar and lives in More, so the
+# The #92 version: Search left the bar but lived in More.
+ARRANGED_92 = """    /// Global Search has no tab: it opens from Discover's toolbar and lives in More, so the
     /// bar never takes it however a stored order reads, while More keeps it for the stack.
     func withoutSearch() -> PhoneTabs {
         PhoneTabs(bar: bar.filter { $0 != .search }, more: more.filter { $0 != .search }, trimmed: trimmed)
@@ -1053,32 +1087,84 @@ ARRANGED_NEW = """    /// Global Search has no tab: it opens from Discover's too
         return PhoneTabs(bar: bar, more: all.filter { !bar.contains($0) })
     }
 """
+ARRANGED_NEW = """    /// Global Search has no tab and the library has none either: Search opens from Discover's
+    /// toolbar, the library from the switch on Watch Now. Neither lives in More.
+    func withoutSearch() -> PhoneTabs {
+        PhoneTabs(bar: bar.filter { $0 != .search }, more: more.filter { $0 != .search }, trimmed: trimmed)
+    }
+
+    func withoutLibrary() -> PhoneTabs {
+        PhoneTabs(bar: bar.filter { $0 != .library }, more: more.filter { $0 != .library }, trimmed: trimmed)
+    }
+
+    func arranged(slots: Int, hiding hidden: [AppSection] = []) -> PhoneTabs {
+        let all = (bar + more).filter { !hidden.contains($0) }
+        let places = bar.count < Self.barSlots || trimmed ? min(bar.count, slots) : slots
+        // Global Search has no tab and the library has none either: Search opens from Discover's
+        // toolbar, the library from the switch on Watch Now. The bar keeps its other places as
+        // they were; dropping them does not pull the top of More up.
+        let bar = Array(all.prefix(places)).filter { $0 != .search && $0 != .library }
+        return PhoneTabs(bar: bar, more: all.filter { !bar.contains($0) && $0 != .search && $0 != .library })
+    }
+"""
 EDITOR_TABS = """            TabBarEditor(tabs: PhoneTabs(stored: storedTabs).arranged(slots: slots, hiding: store.hiddenSections),
 """
-EDITOR_TABS_NEW = """            TabBarEditor(tabs: PhoneTabs(stored: storedTabs).arranged(slots: slots, hiding: store.hiddenSections).withoutSearch(),
+EDITOR_TABS_NEW_92 = """            TabBarEditor(tabs: PhoneTabs(stored: storedTabs).arranged(slots: slots, hiding: store.hiddenSections).withoutSearch(),
+"""
+EDITOR_TABS_NEW = """            TabBarEditor(tabs: PhoneTabs(stored: storedTabs).arranged(slots: slots, hiding: store.hiddenSections).withoutSearch().withoutLibrary(),
 """
 EDITOR_STANDARD = """        standard = PhoneTabs.standard.arranged(slots: slots)
 """
-EDITOR_STANDARD_NEW = """        standard = PhoneTabs.standard.arranged(slots: slots).withoutSearch()
+EDITOR_STANDARD_NEW_92 = """        standard = PhoneTabs.standard.arranged(slots: slots).withoutSearch()
 """
+EDITOR_STANDARD_NEW = """        standard = PhoneTabs.standard.arranged(slots: slots).withoutSearch().withoutLibrary()
+"""
+# The iPad sidebar loses Global Search too: Discover's toolbar button opens it there as well.
+SIDEBAR_SEARCH_OLD = "        return order.filter { $0 != .messages && $0 != .library && !hidden.contains($0) }\n"
+SIDEBAR_SEARCH_NEW = "        return order.filter { $0 != .messages && $0 != .library && $0 != .search && !hidden.contains($0) }\n"
+SIDEBAR_STANDARD_SEARCH = "    static let sidebarStandard: [AppSection] = [.home, .discover, .live, .music, .manga, .novels, .search, .sites, .files, .history, .favorites, .downloads, .incognito, .settings]\n"
+SIDEBAR_STANDARD_NO_SEARCH = "    static let sidebarStandard: [AppSection] = [.home, .discover, .live, .music, .manga, .novels, .sites, .files, .history, .favorites, .downloads, .incognito, .settings]\n"
 
 
 def remove_search_tab() -> list:
-    """Global Search leaves the phone's tab bar: it opens from Discover's toolbar and lives in More."""
+    """Global Search and the library leave the phone's tab bar and More: Search opens from
+    Discover's toolbar, the library from the switch on Watch Now."""
     done = []
     path = ROOT / "App/MoreView.swift"
     text = path.read_text(encoding="utf-8")
-    if "func withoutSearch()" not in text:
-        if ARRANGED not in text:
+    if "func withoutLibrary()" not in text:
+        if ARRANGED in text:
+            text = text.replace(ARRANGED, ARRANGED_NEW, 1)
+        elif ARRANGED_92 in text:
+            text = text.replace(ARRANGED_92, ARRANGED_NEW, 1)
+        else:
             raise SystemExit("App/MoreView.swift: could not find the tab arrangement")
-        text = text.replace(ARRANGED, ARRANGED_NEW, 1)
         done.append("arranged")
     if EDITOR_TABS in text:
         text = text.replace(EDITOR_TABS, EDITOR_TABS_NEW, 1)
         done.append("editor")
+    elif EDITOR_TABS_NEW_92 in text:
+        text = text.replace(EDITOR_TABS_NEW_92, EDITOR_TABS_NEW, 1)
+        done.append("editor")
     if EDITOR_STANDARD in text:
         text = text.replace(EDITOR_STANDARD, EDITOR_STANDARD_NEW, 1)
         done.append("reset")
+    elif EDITOR_STANDARD_NEW_92 in text:
+        text = text.replace(EDITOR_STANDARD_NEW_92, EDITOR_STANDARD_NEW, 1)
+        done.append("reset")
+    if "$0 != .search && !hidden.contains($0)" not in text:
+        if SIDEBAR_SEARCH_OLD in text:
+            text = text.replace(SIDEBAR_SEARCH_OLD, SIDEBAR_SEARCH_NEW, 1)
+        elif LIBRARY_SIDEBAR in text:
+            # A tree whose sidebar never got the library filter: only Search goes.
+            text = text.replace(LIBRARY_SIDEBAR,
+                                "        return order.filter { $0 != .messages && $0 != .search && !hidden.contains($0) }\n", 1)
+        else:
+            raise SystemExit("App/MoreView.swift: could not find the sidebar sections")
+        done.append("sidebar")
+    if SIDEBAR_STANDARD_SEARCH in text:
+        text = text.replace(SIDEBAR_STANDARD_SEARCH, SIDEBAR_STANDARD_NO_SEARCH, 1)
+        done.append("sidebar standard")
     if done:
         path.write_text(text, encoding="utf-8")
     return done
@@ -1151,9 +1237,11 @@ if __name__ == "__main__":
     glyphs = add_library_glyphs()
     print(f"Library glyphs added ({', '.join(glyphs)})" if glyphs else "Library glyphs already there")
     tab = add_library_tab()
-    print(f"Library tab added ({', '.join(tab)})" if tab else "Library tab already there")
+    print(f"Library tab removed ({', '.join(tab)})" if tab else "Library tab already gone")
+    print("Watch Now switch opens the library"
+          if open_library_from_switch() else "Watch Now switch already opens the library")
     search = remove_search_tab()
-    print(f"Search tab removed ({', '.join(search)})" if search else "Search tab already removed")
+    print(f"Search and library removed from tabs and More ({', '.join(search)})" if search else "Search and library already removed")
     words = localize_library()
     print(f"Library words added ({', '.join(words)})" if words else "Library words already there")
 

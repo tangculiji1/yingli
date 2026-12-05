@@ -7,6 +7,7 @@ import TVCore
 /// The grid reads the live subscription, so a source added later appears on its own.
 struct SourceTileGrid: View {
     @Environment(Store.self) private var store
+    @Environment(\.dismiss) private var dismiss
     /// The source Watch Now shows (`RecommendationsView` reads the same key, so it follows).
     @AppStorage("recommendationSource") private var sourceKey = ""
     let config: Subscription
@@ -28,6 +29,8 @@ struct SourceTileGrid: View {
                         // A new key restarts RecommendationsView's load task, so a
                         // quick run of taps only ever finishes the last one.
                         sourceKey = site.key
+                        // Back to Watch Now, as picking a source on the Sources page does.
+                        dismiss()
                     }
                 }
             }
