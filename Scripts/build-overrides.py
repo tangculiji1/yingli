@@ -689,6 +689,135 @@ ADVANCED_SECTION = re.compile(
 )
 
 
+# The 1.8.41 sync merged against a flattened history (merge-base eb237f1d, from the
+# #1560 era), so blocks both sides added after the base came out doubled, and one
+# reference lost its definition. Each repair drops the stale copy and keeps upstream
+# 1.8.41's form, so a later sync that fixes the tree upstream is a no-op.
+#
+# - AccountView: upstream #4403 (0317555a) removed the standalone avatar row and put
+#   the picture on the member card instead (customAvatar/avatarActions). The merge
+#   dropped the `avatarSection` definition but kept its use in `body`.
+# - DiscoverView: upstream ada9c15a added a `.task` that loads scores to the
+#   `favorites` shelf; our 1.8.40 copy has no `.task`. The merge kept both copies.
+# - StyledSubtitleOverlay: upstream #4187 gave `PGSSubtitleImage` a `shown` rect; our
+#   1.8.40 copy is the older form without it. The merge kept both structs.
+#
+# Each stale block starts with the blank line before it, so removing it leaves exactly
+# one blank line between the neighbours.
+AVATAR_REFERENCE = (
+    "                cardSection(account)\n"
+    "                #if !os(tvOS)\n"
+    "                avatarSection\n"
+    "                #endif\n"
+    "                messages\n"
+)
+AVATAR_REFERENCE_FIXED = (
+    "                cardSection(account)\n"
+    "                messages\n"
+)
+FAVORITES_STALE = (
+    "\n"
+    "    /// The movies favorited from Discover (#2782), newest first, as the shelf above opens their pages. Only once the\n"
+    "    /// viewer favorites something.\n"
+    "    @ViewBuilder private var favorites: some View {\n"
+    "        let titles = store.followedTitles.titles\n"
+    "        if !titles.isEmpty {\n"
+    "            VStack(alignment: .leading, spacing: 0) {\n"
+    "                sectionHeading(DiscoverSection.favorites.title)\n"
+    "                #if os(tvOS)\n"
+    "                DiscoverTVRow {\n"
+    "                    ForEach(titles) { title in\n"
+    "                        DiscoverFavoriteLink(title: title) {\n"
+    "                            DiscoverFavoriteTile(title: title, width: DiscoverLayout.posterWidth)\n"
+    "                        }\n"
+    "                    }\n"
+    "                }\n"
+    "                #else\n"
+    "                DiscoverRail(arrowCenter: 87) {\n"
+    "                    LazyHStack(alignment: .top, spacing: DiscoverLayout.spacing) {\n"
+    "                        ForEach(titles) { title in\n"
+    "                            DiscoverFavoriteLink(title: title) {\n"
+    "                                DiscoverFavoriteTile(title: title, width: DiscoverLayout.posterWidth)\n"
+    "                            }\n"
+    "                        }\n"
+    "                    }.padding(.horizontal, DiscoverLayout.gutter)\n"
+    "                }\n"
+    "                #endif\n"
+    "            }\n"
+    "        }\n"
+    "    }\n"
+)
+PGS_STALE = (
+    "\n"
+    "/// The decoded bitmap already contains every line, including the gap between two languages.\n"
+    "struct PGSSubtitleImage: View {\n"
+    "    let frame: StyledSubtitleFrame\n"
+    "    let style: SubtitleStyle\n"
+    "    let picture: CGRect\n"
+    "    let visible: CGRect\n"
+    "\n"
+    "    var body: some View {\n"
+    "        if let image = frame.image {\n"
+    "            let rect = frame.pgsImageRect(in: picture, visible: visible, style: style)\n"
+    "            Image(decorative: image, scale: 1)\n"
+    "                .resizable()\n"
+    "                .frame(width: rect.width, height: rect.height)\n"
+    "                .subtitleDynamicRange(style)\n"
+    "                .position(x: rect.midX, y: rect.midY)\n"
+    "        }\n"
+    "    }\n"
+    "}\n"
+)
+
+
+def fix_1841_merge_duplicates() -> list:
+    """Drop the stale half of the three blocks the 1.8.41 sync doubled (or orphaned)."""
+    done = []
+
+    path = ROOT / "App/AccountView.swift"
+    text = path.read_text(encoding="utf-8")
+    if "private var avatarSection" not in text and AVATAR_REFERENCE in text:
+        path.write_text(text.replace(AVATAR_REFERENCE, AVATAR_REFERENCE_FIXED, 1), encoding="utf-8")
+        done.append("avatarSection")
+
+    path = ROOT / "App/DiscoverView.swift"
+    text = path.read_text(encoding="utf-8")
+    copies = text.count("@ViewBuilder private var favorites: some View {")
+    if copies == 1:
+        pass
+    elif copies == 2 and FAVORITES_STALE in text:
+        path.write_text(text.replace(FAVORITES_STALE, "", 1), encoding="utf-8")
+        text = path.read_text(encoding="utf-8")
+        if text.count("@ViewBuilder private var favorites: some View {") != 1:
+            raise SystemExit("App/DiscoverView.swift: still not one favorites shelf after the repair")
+        if ".task(id: titles.map" not in text:
+            raise SystemExit("App/DiscoverView.swift: the kept favorites shelf is not the 1.8.41 one (no .task)")
+        done.append("favorites")
+    elif copies == 2:
+        raise SystemExit("App/DiscoverView.swift: two favorites shelves but neither is the stale 1.8.40 copy")
+    else:
+        raise SystemExit(f"App/DiscoverView.swift: expected 1 or 2 favorites shelves, found {copies}")
+
+    path = ROOT / "App/StyledSubtitleOverlay.swift"
+    text = path.read_text(encoding="utf-8")
+    copies = text.count("struct PGSSubtitleImage: View {")
+    if copies == 1:
+        pass
+    elif copies == 2 and PGS_STALE in text:
+        path.write_text(text.replace(PGS_STALE, "", 1), encoding="utf-8")
+        text = path.read_text(encoding="utf-8")
+        if text.count("struct PGSSubtitleImage: View {") != 1:
+            raise SystemExit("App/StyledSubtitleOverlay.swift: still not one PGSSubtitleImage after the repair")
+        if "var shown: CGRect? = nil" not in text:
+            raise SystemExit("App/StyledSubtitleOverlay.swift: the kept PGSSubtitleImage is not the 1.8.41 one (no shown)")
+        done.append("PGSSubtitleImage")
+    elif copies == 2:
+        raise SystemExit("App/StyledSubtitleOverlay.swift: two PGSSubtitleImage structs but neither is the stale 1.8.40 copy")
+    else:
+        raise SystemExit(f"App/StyledSubtitleOverlay.swift: expected 1 or 2 PGSSubtitleImage structs, found {copies}")
+    return done
+
+
 def tile_library_and_advanced() -> list:
     """Library and Advanced as tiles, like the General row; the licence moves to Advanced."""
     done = []
@@ -1006,6 +1135,8 @@ if __name__ == "__main__":
     print(f"About removed ({', '.join(about)})" if about else "About already removed")
     trakt = remove_trakt()
     print(f"Trakt removed ({', '.join(trakt)})" if trakt else "Trakt already removed")
+    doubles = fix_1841_merge_duplicates()
+    print(f"1.8.41 merge duplicates fixed ({', '.join(doubles)})" if doubles else "1.8.41 merge duplicates already fixed")
     tiles = tile_library_and_advanced()
     print(f"Library and Advanced tiled ({', '.join(tiles)})" if tiles else "Library and Advanced already tiled")
     quiet = silence_dead_feed_checks()
