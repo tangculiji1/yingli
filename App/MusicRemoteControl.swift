@@ -18,6 +18,7 @@ extension Store {
     private var active = false
     private var targets: [(MPRemoteCommand, Any)] = []
     private var artworkURL: URL?
+    /// Made once per cover: every new artwork object makes the Dynamic Island animate the cover again (#4099).
     private var artwork: MPMediaItemArtwork?
     private var baseArtwork: UIImage?
     private var renderedLyricArtwork: (track: String, line: Int?)?
@@ -120,16 +121,14 @@ extension Store {
         artworkTask?.cancel()
         guard let url else { return }
         artworkTask = Task { [weak self] in
-            // Sources hand out covers about 300 pixels on a side, soft on the Lock Screen and under its lyric: ask for the
+            // Sources hand out covers about 300 pixels on a side, soft on the Lock Screen: ask for the
             // size the Now Playing screen shows (`MusicArtwork`), which also finds its copy already decoded.
             let side = MusicArtwork.side(nil)
             let large = MusicCovers.upscaled(url, side: side) ?? url
             var image = await PosterPalette.image(large, pixels: side)
             if image == nil, large != url, !Task.isCancelled { image = await PosterPalette.image(url, pixels: side) }
             guard let bitmap = image, !Task.isCancelled, let self, self.artworkURL == url else { return }
-            self.baseArtwork = UIImage(cgImage: bitmap)
-            self.renderedLyricArtwork = nil
-            _ = self.refreshLyricArtwork()
+            self.artwork = Self.artwork(UIImage(cgImage: bitmap))
             self.update()
         }
     }
