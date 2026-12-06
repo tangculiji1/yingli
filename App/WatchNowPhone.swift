@@ -45,20 +45,21 @@ struct WatchNowPhonePage: View {
                     .padding(.bottom, 28)
                     // As Discover: the whole page is on the cover colour, so its rows take the light or dark ink too.
                     .modifier(WatchNowPhoneTheme(state: hero, on: !entries.isEmpty))
-                    .background {
-                        GeometryReader { geometry in
-                            Color.clear.preference(key: DiscoverScrollKey.self, value: -geometry.frame(in: .named("watchNowScroll")).minY)
-                        }
-                    }
+                    // As Discover (#3412): the geometry reader only on iOS 17 and macOS 14. On later systems it changed on
+                    // every frame of a scroll and evaluated the whole page again each time.
+                    .modifier(DiscoverScrollReader(space: "watchNowScroll"))
                 }
                 }
                 .coordinateSpace(name: "watchNowScroll")
-                .modifier(DiscoverScrollObserver(offset: Binding(get: { hero.scrollY }, set: { value in
-                    hero.scrollY = value
+                .modifier(DiscoverScrollObserver { value in
+                    // Past the hero's foot the backdrop has faded out: the offset stops there, as on Discover, so
+                    // scrolling the rows no longer draws the backdrop again on every frame.
+                    let y = min(value, heroHeight)
+                    if hero.scrollY != y { hero.scrollY = y }
                     // Only crossing the hero's foot changes the bar, so scrolling doesn't evaluate the page again.
                     let past = value > heroHeight - 140
                     if pastHero != past { pastHero = past }
-                })))
+                })
                 .scrollIndicators(.hidden)
             }
             #if os(macOS)
@@ -223,7 +224,9 @@ private struct WatchNowPhoneBackdrop: View {
             } else {
                 // Extends under the bars itself (`discoverFullBleed`), as on Discover.
                 DiscoverBackdrop(paint: state.paint, width: width, heroHeight: height, scrollY: state.scrollY,
-                                 trailer: nil, playsTrailer: false, heroCover: true, coverFailed: state.coverFailed)
+                                 trailer: nil, playsTrailer: false, heroCover: true, coverFailed: state.coverFailed,
+                                 // The portrait hero (a phone held upright) shows the whole cover; the wide one (sideways, the Mac) as before.
+                                 fitsWidth: height > width)
                     .id(state.selected).transition(.opacity)
             }
         }
@@ -579,7 +582,7 @@ struct WatchNowPhoneCategoryRail: View {
                             ForEach(row.videos.prefix(20)) { video in
                                 let cover = WatchNowPhoneCover(title: video.name, detail: video.remarks, poster: video.poster, headers: video.posterHeaders,
                                                               landscape: client.site.landscapeCovers)
-                                if isIndex && !video.isFolder {
+                                if isIndex && video.namesTitle {
                                     Button { store.searchVideos(video.name) } label: { cover }.tmdbCardButton()
                                 } else {
                                     RouteLink { CatalogDestination(video: video, client: client) } label: { cover }.tmdbCardButton()
