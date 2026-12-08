@@ -1,4 +1,5 @@
 import SwiftUI
+import TVCore
 
 /// The Pro / Core tag on settings rows. It used to live with the Pro member card;
 /// the card is gone now, but Settings still tags its rows with it.
