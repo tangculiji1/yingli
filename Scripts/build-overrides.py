@@ -1314,26 +1314,55 @@ def remove_pro_dead_code() -> list:
 
 # The iOS app's bundle ID is com.yingli.player (the 1.8.44 sync): upstream's
 # com.jo32.yingxia.ios collides with the Yingxia app on the same phone, so the
-# two cannot coexist. Only the main app's PRODUCT_BUNDLE_IDENTIFIER changes;
-# the widget extension stays $(YINGXIA_APP_ID).widgets and the App Group stays
-# group.$(YINGXIA_APP_ID), so the extension and the group keep working.
+# two cannot coexist. The widget extension's ID has to follow: Xcode refuses an
+# embedded binary whose bundle ID is not prefixed with the parent app's, so
+# YingxiaWidgets-iOS gets com.yingli.player.widgets (build #113 failed with the
+# widget still on com.jo32.yingxia.ios.widgets). Only the two
+# PRODUCT_BUNDLE_IDENTIFIER lines change; the App Group stays
+# group.$(YINGXIA_APP_ID), so the app and the widget still share it.
 def use_yingli_bundle_id() -> bool:
-    """The iOS app's bundle ID is com.yingli.player, not upstream's."""
+    """The iOS app's bundle ID is com.yingli.player, and its widget's is com.yingli.player.widgets."""
     path = ROOT / "project.yml"
     text = path.read_text(encoding="utf-8")
-    if "PRODUCT_BUNDLE_IDENTIFIER: com.yingli.player" in text:
-        return False
-    old = ("      YINGXIA_APP_ID: com.jo32.yingxia.ios\n"
-           "      YINGXIA_APP_GROUP: group.$(YINGXIA_APP_ID)\n"
-           "      PRODUCT_BUNDLE_IDENTIFIER: $(YINGXIA_APP_ID)")
-    count = text.count(old)
-    if count != 1:
-        raise SystemExit(f"project.yml: expected 1 iOS bundle ID block, found {count}")
-    new = ("      YINGXIA_APP_ID: com.jo32.yingxia.ios\n"
-           "      YINGXIA_APP_GROUP: group.$(YINGXIA_APP_ID)\n"
-           "      PRODUCT_BUNDLE_IDENTIFIER: com.yingli.player")
-    path.write_text(text.replace(old, new, 1), encoding="utf-8")
-    return True
+    changed = False
+    if "PRODUCT_BUNDLE_IDENTIFIER: com.yingli.player\n" not in text:
+        old = ("      YINGXIA_APP_ID: com.jo32.yingxia.ios\n"
+               "      YINGXIA_APP_GROUP: group.$(YINGXIA_APP_ID)\n"
+               "      PRODUCT_BUNDLE_IDENTIFIER: $(YINGXIA_APP_ID)")
+        count = text.count(old)
+        if count != 1:
+            raise SystemExit(f"project.yml: expected 1 iOS bundle ID block, found {count}")
+        new = ("      YINGXIA_APP_ID: com.jo32.yingxia.ios\n"
+               "      YINGXIA_APP_GROUP: group.$(YINGXIA_APP_ID)\n"
+               "      PRODUCT_BUNDLE_IDENTIFIER: com.yingli.player")
+        text = text.replace(old, new, 1)
+        changed = True
+    if "PRODUCT_BUNDLE_IDENTIFIER: com.yingli.player.widgets" not in text:
+        old = ("  YingxiaWidgets-iOS:\n"
+               "    templates: [WidgetExtension]\n"
+               "    platform: iOS\n"
+               "    settings:\n"
+               "      YINGXIA_APP_ID: com.jo32.yingxia.ios\n"
+               "      YINGXIA_APP_GROUP: group.$(YINGXIA_APP_ID)\n"
+               "      CODE_SIGN_ENTITLEMENTS: Config/iOS/Widgets.entitlements\n"
+               "      TARGETED_DEVICE_FAMILY: '1,2'")
+        count = text.count(old)
+        if count != 1:
+            raise SystemExit(f"project.yml: expected 1 iOS widget block, found {count}")
+        new = ("  YingxiaWidgets-iOS:\n"
+               "    templates: [WidgetExtension]\n"
+               "    platform: iOS\n"
+               "    settings:\n"
+               "      YINGXIA_APP_ID: com.jo32.yingxia.ios\n"
+               "      YINGXIA_APP_GROUP: group.$(YINGXIA_APP_ID)\n"
+               "      PRODUCT_BUNDLE_IDENTIFIER: com.yingli.player.widgets\n"
+               "      CODE_SIGN_ENTITLEMENTS: Config/iOS/Widgets.entitlements\n"
+               "      TARGETED_DEVICE_FAMILY: '1,2'")
+        text = text.replace(old, new, 1)
+        changed = True
+    if changed:
+        path.write_text(text, encoding="utf-8")
+    return changed
 
 
 if __name__ == "__main__":
@@ -1390,6 +1419,6 @@ if __name__ == "__main__":
           if free_app_icons() else "BlackGold and Pink icons already free")
     pro = remove_pro_dead_code()
     print(f"Pro dead code removed ({', '.join(pro)})" if pro else "Pro dead code already removed")
-    print("iOS bundle ID is com.yingli.player"
-          if use_yingli_bundle_id() else "iOS bundle ID already com.yingli.player")
+    print("iOS bundle ID is com.yingli.player, widget com.yingli.player.widgets"
+          if use_yingli_bundle_id() else "iOS bundle ID already com.yingli.player, widget already com.yingli.player.widgets")
 
