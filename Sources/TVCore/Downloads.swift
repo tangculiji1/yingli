@@ -81,6 +81,9 @@ public struct DownloadItem: Codable, Identifiable, Hashable, Sendable {
     public internal(set) var size: Int64 = 0
     public internal(set) var finished: Date?
     public internal(set) var cid: String?
+    /// The source's comment feed for this episode, carried from the transfer plan so cached
+    /// playback can show the same comments the stream had (#4819).
+    public internal(set) var danmakuFeed: String?
     public internal(set) var duration: Double?
     /// Whether it can play before it is whole (`TransferPlan.streams`); nil until its link has been looked at.
     public internal(set) var streams: Bool?
@@ -130,7 +133,7 @@ public struct DownloadItem: Codable, Identifiable, Hashable, Sendable {
 @MainActor @Observable public final class DownloadLibrary {
     public static let shared = DownloadLibrary()
     /// Addresses of downloaded episodes for the player: `tvbox-download://<id>`.
-    public static let scheme = "tvbox-download"
+    nonisolated public static let scheme = "tvbox-download"
 
     public private(set) var items: [DownloadItem] = [] {
         didSet {
@@ -200,6 +203,9 @@ public struct DownloadItem: Codable, Identifiable, Hashable, Sendable {
     @ObservationIgnored private var samples: [String: (date: Date, bytes: Int64)] = [:]
     @ObservationIgnored private var ticker: Task<Void, Never>?
     @ObservationIgnored private var savedAt = Date.distantPast
+    /// The list's rows (`DownloadIndex`); nil keeps it in `downloads.json`.
+    @ObservationIgnored private var indexFile: Database?
+    @ObservationIgnored private let indexRows = DownloadIndex.List<DownloadItem>("downloads", id: \.id)
     @ObservationIgnored private var indexByID: [String: Int] = [:]
     @ObservationIgnored private var indexBySource: [SourceKey: Int] = [:]
     @ObservationIgnored private var updatingProgress = false
@@ -401,7 +407,7 @@ public struct DownloadItem: Codable, Identifiable, Hashable, Sendable {
         case .prepared(let plan):
             update(id) {
                 $0.kind = DownloadItem.Kind(rawValue: plan.kind.rawValue)
-                $0.quality = plan.label; $0.cid = plan.cid; $0.duration = plan.duration
+                $0.quality = plan.label; $0.cid = plan.cid; $0.danmakuFeed = plan.danmakuFeed; $0.duration = plan.duration
                 $0.expected = plan.expected
                 $0.streams = plan.streams
             }
@@ -485,13 +491,19 @@ public struct DownloadItem: Codable, Identifiable, Hashable, Sendable {
 
     // MARK: Playback
 
+    /// Finished episodes of the show a download belongs to, including the same episode saved from different lines.
+    public func completedEpisodes(inShowOf url: URL) -> [DownloadItem] {
+        guard url.scheme == Self.scheme, let id = url.host(), let current = item(id: id) else { return [] }
+        return DownloadItem.inEpisodeOrder(completedItems.filter {
+            $0.status == .completed && $0.source.siteKey == current.source.siteKey && $0.source.videoID == current.source.videoID
+        })
+    }
+
     /// The finished download `offset` places from the one `url` plays, among its show's saved episodes in the
     /// order Downloads lists them: what the player's Previous and Next reach, and what plays on after it.
     public func neighbor(of url: URL, offset: Int) -> DownloadItem? {
-        guard url.scheme == Self.scheme, let id = url.host(), let current = item(id: id) else { return nil }
-        let show = DownloadItem.inEpisodeOrder(items.filter {
-            $0.status == .completed && $0.source.siteKey == current.source.siteKey && $0.source.videoID == current.source.videoID
-        })
+        let show = completedEpisodes(inShowOf: url)
+        guard let id = url.host() else { return nil }
         guard let index = show.firstIndex(where: { $0.id == id }), show.indices.contains(index + offset) else { return nil }
         return show[index + offset]
     }
@@ -537,6 +549,10 @@ public struct DownloadItem: Codable, Identifiable, Hashable, Sendable {
             }
         }
         if let cid = item.cid { DanmakuSource.register(url, bilibiliCID: cid, duration: item.duration) }
+        // The source's comment feed, re-registered under the cached address: source feeds are
+        // registered under the stream address at play time, so the player never consulted them
+        // for a `tvbox-download://` address (#4819).
+        if let feed = item.danmakuFeed { DanmakuSource.register(url, feed: feed, duration: item.duration) }
         if media.hasSuffix(".m3u8") { return try await LocalMediaServer.shared.address(of: file, root: root) }
         return file
     }
@@ -646,6 +662,7 @@ public struct DownloadItem: Codable, Identifiable, Hashable, Sendable {
     // MARK: Persistence
 
     private func folder(_ id: String) -> URL { root.appending(path: id) }
+    /// The list as build 82 and earlier kept it: read once into `DownloadIndex`, and saved again when that can't be opened.
     private var index: URL { root.appending(path: "downloads.json") }
     private func hasMedia(_ item: DownloadItem) -> Bool {
         guard let media = item.media else { return false }
@@ -653,7 +670,14 @@ public struct DownloadItem: Codable, Identifiable, Hashable, Sendable {
     }
 
     private func load() {
-        guard let data = try? Data(contentsOf: index), let stored = try? JSONDecoder().decode([DownloadItem].self, from: data) else { return }
+        let stored: [DownloadItem]
+        if let database = DownloadIndex.open(root: root), let rows = try? database.write({ try indexRows.load($0, importing: index) }) {
+            indexFile = database
+            stored = rows
+        } else {
+            guard let data = try? Data(contentsOf: index), let decoded = try? JSONDecoder().decode([DownloadItem].self, from: data) else { return }
+            stored = decoded
+        }
         items = stored.compactMap { item in
             var item = item
             if item.status == .completed {
@@ -666,8 +690,12 @@ public struct DownloadItem: Codable, Identifiable, Hashable, Sendable {
         }
     }
 
+    /// The items that changed since the last save, as rows; without the index file, the whole list as JSON.
     private func save() {
         savedAt = Date()
+        if let database = DownloadIndex.current(&indexFile, root: root, lists: [indexRows]) {
+            return DownloadIndex.write([indexRows.changes(items)], to: database)
+        }
         guard let data = try? JSONEncoder().encode(items) else { return }
         // The folder itself may have been deleted in Finder.
         try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

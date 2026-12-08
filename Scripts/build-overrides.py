@@ -375,11 +375,12 @@ LIBRARY_TINTS = (
      'FormLink(symbol: "externaldrive.badge.timemachine", tint: .primary, title: L10n.text("Backup & Restore"),'),
 )
 
-# IconStyle is stored in eight places (the @AppStorage defaults) plus the fallback
+# IconStyle is stored in seven places (the @AppStorage defaults) plus the fallback
 # in IconStyle.current and the standard value in the settings catalogue.
+# (AccountView.swift is gone now — remove_pro_dead_code deletes the Pro pages —
+# so it is not in this list any more.)
 ICON_STYLE_FILES = (
     ("App/SettingsView.swift", "private var style = IconStyle.kubai", "private var style = IconStyle.symbols"),
-    ("App/AccountView.swift", "private var iconStyle = IconStyle.kubai", "private var iconStyle = IconStyle.symbols"),
     ("App/MoreView.swift", "private var iconStyle = IconStyle.kubai", "private var iconStyle = IconStyle.symbols"),
     ("App/SourcesLibraryView.swift", "private var style = IconStyle.kubai", "private var style = IconStyle.symbols"),
 )
@@ -802,10 +803,13 @@ def fix_1841_merge_duplicates() -> list:
     done = []
 
     path = ROOT / "App/AccountView.swift"
-    text = path.read_text(encoding="utf-8")
-    if "private var avatarSection" not in text and AVATAR_REFERENCE in text:
-        path.write_text(text.replace(AVATAR_REFERENCE, AVATAR_REFERENCE_FIXED, 1), encoding="utf-8")
-        done.append("avatarSection")
+    # The Pro pages are gone in this build (remove_pro_dead_code deletes the file):
+    # there is no avatarSection reference left to repair.
+    if path.exists():
+        text = path.read_text(encoding="utf-8")
+        if "private var avatarSection" not in text and AVATAR_REFERENCE in text:
+            path.write_text(text.replace(AVATAR_REFERENCE, AVATAR_REFERENCE_FIXED, 1), encoding="utf-8")
+            done.append("avatarSection")
 
     path = ROOT / "App/DiscoverView.swift"
     text = path.read_text(encoding="utf-8")
@@ -1196,6 +1200,118 @@ def localize_library() -> list:
     return done
 
 
+# Watch Now shows eight category rows instead of four (the 1.8.44 sync).
+#
+# The six `model.categories.prefix(4)` sites — the .task preload id, the .task load
+# loop, and the ForEach, on iOS phoneRails and tvOS tvRails — become prefix(8).
+# The search-history prefix(4) is a different call and stays. Rows still start
+# loading with the heading, as before; a row the plugin queue turns away is
+# retried by PluginQueue.retrying in WatchNowRows.load.
+def watch_now_eight_rows() -> bool:
+    """Watch Now shows eight category rows instead of four."""
+    path = ROOT / "App/DiscoveryView.swift"
+    text = path.read_text(encoding="utf-8")
+    if "model.categories.prefix(8)" in text:
+        return False
+    count = text.count("model.categories.prefix(4)")
+    if count != 6:
+        raise SystemExit(f"App/DiscoveryView.swift: expected 6 Watch Now prefix(4), found {count}")
+    text = text.replace("model.categories.prefix(4)", "model.categories.prefix(8)")
+    text = text.replace("a row for each of the source's first four categories",
+                        "a row for each of the source's first eight categories", 1)
+    path.write_text(text, encoding="utf-8")
+    return True
+
+
+# BlackGold and Pink alternate icons are free for everyone (the 1.8.44 sync).
+# AppIcons.proOnly used to cover blackGold and pink; it now covers nothing, so the
+# picker shows them and nothing locks them. The icon art itself is upstream's.
+def free_app_icons() -> bool:
+    """BlackGold and Pink alternate icons are free for everyone, not Pro-only."""
+    path = ROOT / "App/AppIcons.swift"
+    text = path.read_text(encoding="utf-8")
+    if "var proOnly: Bool { false }" in text:
+        return False
+    old = ("    /// Only Pro members can pick it, unless it's the app's own.\n"
+           "    var proOnly: Bool { (self == .blackGold || self == .pink) && self != .standard }")
+    new = ("    /// Free for everyone now: no icon is Pro-only in this build.\n"
+           "    var proOnly: Bool { false }")
+    if old not in text:
+        raise SystemExit("App/AppIcons.swift: could not find the proOnly gate")
+    path.write_text(text.replace(old, new, 1), encoding="utf-8")
+    return True
+
+
+# The Pro pages are dead (the 1.8.44 sync): no entry point reaches them any more,
+# and their files go at build time so a later upstream sync cannot bring them back.
+# MemberTag moves out first — Settings still tags its rows with it — and the QA
+# branches that opened the deleted pages go with them. AccountStore stays: its
+# proAvailable/isPro still gate the music player skins, which are not part of this.
+PRO_VIEW_FILES = (
+    "App/AccountView.swift",
+    "App/MemberCard.swift",
+    "App/ProTestFlightView.swift",
+    "App/PointsGuideView.swift",
+    "App/FeedbackView.swift",
+)
+
+QA_PRO_BRANCHES = (
+    # (branch text, the view it opens: if the branch is gone but the view is still
+    # named, upstream changed the shape and this must fail loudly, not skip.)
+    ('        } else if section == self.section, page == "account" {\n'
+     '            // `-qaPage account`: Settings › Account; `-qaAccounts <url>` for a local server (yingxia-accounts test/serve.mjs).\n'
+     '            AccountView()\n',
+     'AccountView()'),
+    ('        } else if section == self.section, page == "account-feedback" {\n'
+     '            // `-qaPage account-feedback`: Settings › Account › Your Feedback (with `-qaAccounts` and `-qaAccountToken`).\n'
+     '            QAAccountFeedback()\n',
+     'QAAccountFeedback()'),
+    ('        } else if section == self.section, page == "pro-testflight" {\n'
+     '            // `-qaPage pro-testflight`: Settings › Account › Join Yingxia Pro on TestFlight (with `-qaAccounts` and `-qaAccountToken`).\n'
+     '            #if !os(tvOS)\n'
+     '            ProTestFlightView()\n'
+     '            #endif\n',
+     'ProTestFlightView()'),
+    ('        } else if section == self.section, page == "points" {\n'
+     '            // `-qaPage points`: How Points Work.\n'
+     '            PointsGuideView()\n',
+     'PointsGuideView()'),
+    ('        } else if section == self.section, page == "feedback" {\n'
+     '            // `-qaPage feedback`: Send Feedback, with or without a subscription.\n'
+     '            FeedbackView()\n',
+     'FeedbackView()'),
+    ('            #if os(tvOS)\n'
+     '            case "telegram": TelegramGroupView()\n'
+     '            #endif\n',
+     'TelegramGroupView()'),
+)
+
+
+def remove_pro_dead_code() -> list:
+    """The dead Pro pages go, with the QA branches that opened them.
+    Runs after hide_upstream_accounts, which already takes the Settings rows that
+    named the deleted pages (the account card, the feedback tiles, the TV section)."""
+    done = []
+    path = ROOT / "App/QALaunch.swift"
+    text = path.read_text(encoding="utf-8")
+    before = text
+    for branch, view in QA_PRO_BRANCHES:
+        if branch in text:
+            text = text.replace(branch, "", 1)
+        elif re.search(r"\b" + re.escape(view), text):
+            raise SystemExit(f"App/QALaunch.swift: the {view} QA branch changed shape; remove it by hand")
+        # Else already gone on a second run: the script is idempotent.
+    if text != before:
+        path.write_text(text, encoding="utf-8")
+        done.append("qa branches")
+    for name in PRO_VIEW_FILES:
+        path = ROOT / name
+        if path.exists():
+            path.unlink()
+            done.append(name)
+    return done
+
+
 if __name__ == "__main__":
     print(f"renamed {rename_interface_strings()} strings")
     print("widened the file importer" if accept_any_file() else "file importer already widened")
@@ -1244,4 +1360,10 @@ if __name__ == "__main__":
     print(f"Search and library removed from tabs and More ({', '.join(search)})" if search else "Search and library already removed")
     words = localize_library()
     print(f"Library words added ({', '.join(words)})" if words else "Library words already there")
+    print("Watch Now shows eight rows"
+          if watch_now_eight_rows() else "Watch Now already shows eight rows")
+    print("BlackGold and Pink icons are free"
+          if free_app_icons() else "BlackGold and Pink icons already free")
+    pro = remove_pro_dead_code()
+    print(f"Pro dead code removed ({', '.join(pro)})" if pro else "Pro dead code already removed")
 
