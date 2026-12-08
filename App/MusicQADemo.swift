@@ -1,0 +1,210 @@
+#if DEBUG
+import CoreGraphics
+import Foundation
+import ImageIO
+import TVCore
+import UniformTypeIdentifiers
+
+/// `-qaMusicDemo <n>` plays a queue of n made-up songs at launch: generated covers and 90 seconds of silence each, all
+/// on this device. For screenshots and tests of Now Playing and its styles, with no search, no catalog and no network
+/// in the way (a real search took long enough to spoil the timing of a run). Add `-qaMusicPresent 1` to open Now Playing.
+@MainActor enum MusicQADemo {
+    static var count: Int { min(60, max(0, UserDefaults.standard.integer(forKey: "qaMusicDemo"))) }
+    private static let prefix = "qademo"
+    private static let seconds = 90
+    private static let titles = ["Hush Room", "Blue Hour", "Still Water", "Glass Tide", "Soft Focus", "Night Line", "Red Drift",
+                                 "Paper Moon", "Low Sun", "Salt Air", "Neon Rain", "Slow Bloom"]
+    private static let artists = ["Demo Band", "The Test Tones", "QA Quartet", "Silent Hours"]
+    /// Two colours and a shape for each cover.
+    private static let palettes: [(UInt32, UInt32)] = [(0x1B2A6B, 0x6FA8FF), (0xF2C7A5, 0xD9432B), (0x0E3B33, 0x7FD1B9),
+                                                      (0x2B0F3A, 0xE05FA3), (0xF5E6C8, 0x3C6E71), (0x111111, 0xF2B134),
+                                                      (0x5B1A18, 0xF28C6A), (0xDDE3EA, 0x2F4B7C), (0x223322, 0xC9E265)]
+
+    /// `-qaMusicDemoList <n>` opens a playlist page of n demo songs from the Music page, as a long chart is: for
+    /// scrolling a long list under the mini player. The first songs are the ones `-qaMusicDemo` plays.
+    static var list: MusicCollection? {
+        let count = listCount
+        guard count > 0 else { return nil }
+        return MusicCollection(kind: .playlist, platform: .qq, collectionID: prefix + "list", title: "QA Demo Chart", trackCount: count)
+    }
+
+    private static var listCount: Int { min(300, max(0, UserDefaults.standard.integer(forKey: "qaMusicDemoList"))) }
+
+    /// The demo list's songs, in place of asking a catalog for them (MusicCollectionView.load).
+    static func tracks(of collection: MusicCollection) -> [MusicTrack]? {
+        collection.collectionID == prefix + "list" ? (0..<listCount).map(track) : nil
+    }
+
+    /// Plays the queue, once, after QALaunch's other steps.
+    static func start(_ store: Store) {
+        #if os(iOS)
+        QAFrameGaps.start()
+        #endif
+        let count = count
+        guard count > 0 else { return }
+        prepare(count)
+        let tracks = (0..<count).map(track)
+        store.music.play(MusicQueue(tracks: tracks))
+    }
+
+    private static func track(_ index: Int) -> MusicTrack {
+        MusicTrack(platform: .qq, songID: prefix + String(index), title: titles[index % titles.count] + (index >= titles.count ? " \(index / titles.count + 1)" : ""),
+                   artists: [artists[index % artists.count]], album: "QA Demo", duration: Double(seconds),
+                   artwork: URL(string: "https://qa.invalid/music-demo/\(index).png"))
+    }
+
+    /// A demo song's audio, in place of finding a channel for it (MusicPlaybackSession.loadCurrent).
+    static func selection(for track: MusicTrack) -> MusicPlaybackSelection? {
+        guard count > 0, let songID = track.ids[.qq], songID.hasPrefix(prefix) else { return nil }
+        return MusicPlaybackSelection(track: track, candidate: MusicCandidate(platform: .qq, songID: songID, provider: .extension),
+                                      stream: ResolvedMusicStream(url: silence), probe: MusicProbeResult(
+                                          format: MusicAudioFormat(codec: .wav, sampleRate: 8000, bitDepth: 16), duration: Double(seconds), evidence: [.header]),
+                                      degraded: false, attempts: [], untried: [])
+    }
+
+    private static var silence: URL { FileManager.default.temporaryDirectory.appending(path: "yingxia-qa-silence.wav") }
+
+    /// The covers go where the artwork loader looks for saved songs' covers before the network.
+    private static func prepare(_ count: Int) {
+        if !FileManager.default.fileExists(atPath: silence.path) { try? wav().write(to: silence, options: .atomic) }
+        for index in 0..<count {
+            guard let url = track(index).artwork else { continue }
+            let file = MusicDownloadLibrary.artworkFile(for: url)
+            guard !FileManager.default.fileExists(atPath: file.path), let image = cover(index) else { continue }
+            try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let data = NSMutableData()
+            guard let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil) else { continue }
+            CGImageDestinationAddImage(destination, image, nil)
+            if CGImageDestinationFinalize(destination) { try? (data as Data).write(to: file, options: .atomic) }
+        }
+    }
+
+    /// Silence: 8 kHz, 16-bit, mono.
+    private static func wav() -> Data {
+        let rate = 8000, samples = rate * seconds, bytes = samples * 2
+        var data = Data()
+        func put(_ text: String) { data.append(contentsOf: Array(text.utf8)) }
+        func put32(_ value: Int) { withUnsafeBytes(of: UInt32(value).littleEndian) { data.append(contentsOf: $0) } }
+        func put16(_ value: Int) { withUnsafeBytes(of: UInt16(value).littleEndian) { data.append(contentsOf: $0) } }
+        put("RIFF"); put32(36 + bytes); put("WAVE")
+        put("fmt "); put32(16); put16(1); put16(1); put32(rate); put32(rate * 2); put16(2); put16(16)
+        put("data"); put32(bytes)
+        data.append(Data(count: bytes))
+        return data
+    }
+
+    /// A gradient with a sun, a band or rings on it, different for each song.
+    private static func cover(_ index: Int) -> CGImage? {
+        let side = 600
+        let space = CGColorSpace(name: CGColorSpace.sRGB)!
+        guard let context = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        func color(_ hex: UInt32, _ alpha: CGFloat = 1) -> CGColor {
+            CGColor(srgbRed: CGFloat(hex >> 16 & 0xFF) / 255, green: CGFloat(hex >> 8 & 0xFF) / 255, blue: CGFloat(hex & 0xFF) / 255, alpha: alpha)
+        }
+        let (back, front) = palettes[index % palettes.count]
+        let size = CGFloat(side)
+        if let gradient = CGGradient(colorsSpace: space, colors: [color(back), color(front, 0.85), color(back)] as CFArray, locations: [0, 0.6, 1]) {
+            context.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: size, y: size), options: [])
+        }
+        context.setFillColor(color(front))
+        context.setStrokeColor(color(front, 0.8))
+        switch index % 3 {
+        case 0:
+            context.fillEllipse(in: CGRect(x: size * 0.3, y: size * 0.3, width: size * 0.4, height: size * 0.4))
+        case 1:
+            context.fill(CGRect(x: 0, y: size * (0.2 + 0.05 * CGFloat(index % 5)), width: size, height: size * 0.16))
+        default:
+            context.setLineWidth(size * 0.025)
+            for ring in 1...5 {
+                let r = size * 0.08 * CGFloat(ring)
+                context.strokeEllipse(in: CGRect(x: size / 2 - r, y: size / 2 - r, width: r * 2, height: r * 2))
+            }
+        }
+        return context.makeImage()
+    }
+}
+#endif
+
+#if DEBUG && os(iOS)
+import QuartzCore
+import UIKit
+
+/// `-qaFrameGaps 1`: logs every late frame (a display-link tick more than half a frame late) and the notes views leave
+/// with `QAFrameGaps.note`, to tmp/qa-frames.log, for measuring hitches during an animation in the simulator.
+@MainActor final class QAFrameGaps: NSObject {
+    static let enabled = UserDefaults.standard.bool(forKey: "qaFrameGaps")
+    private static var shared: QAFrameGaps?
+    private var link: CADisplayLink?
+    private var last: CFTimeInterval = 0
+    private var lines: [String] = []
+    private static let file = FileManager.default.temporaryDirectory.appending(path: "qa-frames.log")
+
+    static func start() {
+        guard enabled, shared == nil else { return }
+        try? Data().write(to: file)
+        let gaps = QAFrameGaps()
+        shared = gaps
+        let link = CADisplayLink(target: gaps, selector: #selector(tick(_:)))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        link.add(to: .main, forMode: .common)
+        gaps.link = link
+        Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in MainActor.assumeIsolated { shared?.flush() } }
+    }
+
+    static func note(_ text: String) {
+        guard enabled else { return }
+        shared?.lines.append(String(format: "%.4f %.3f note %@", CACurrentMediaTime(), Date().timeIntervalSince1970, text))
+    }
+
+    @objc private func tick(_ link: CADisplayLink) {
+        let now = link.timestamp, frame = link.targetTimestamp - link.timestamp
+        if last > 0, now - last > frame * 1.5 {
+            lines.append(String(format: "%.4f %.3f gap %.1f ms (%d missed)", now, Date().timeIntervalSince1970, (now - last) * 1000, Int(((now - last) / frame).rounded()) - 1))
+        }
+        last = now
+        if Self.tabState { sampleTabs() }
+    }
+
+    /// `-qaTabState`: the tab bar and its bottom accessory as drawn (frames, placement, minimizing), logged when they
+    /// change, to catch the two out of step (#5309).
+    static let tabState = UserDefaults.standard.bool(forKey: "qaTabState")
+    private var lastTabs = ""
+    private var tabTicks = 0
+    private func sampleTabs() {
+        tabTicks += 1
+        guard tabTicks % 4 == 0, #available(iOS 26, *) else { return }
+        let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
+        func find(_ c: UIViewController?) -> UITabBarController? {
+            guard let c else { return nil }
+            if let t = c as? UITabBarController { return t }
+            for child in c.children { if let t = find(child) { return t } }
+            return nil
+        }
+        guard let window = windows.first(where: \.isKeyWindow), let tabs = find(window.rootViewController) else { return }
+        func r(_ f: CGRect) -> String { "\(Int(f.minX)),\(Int(f.minY)),\(Int(f.width))x\(Int(f.height))" }
+        func drawn(_ v: UIView) -> CGRect { (v.layer.presentation() ?? v.layer).convert((v.layer.presentation() ?? v.layer).bounds, to: nil) }
+        var parts = ["beh=\(tabs.tabBarMinimizeBehavior.rawValue)", "bar=\(r(drawn(tabs.tabBar)))"]
+        let plates = tabs.tabBar.subviews.filter { !$0.isHidden && $0.alpha > 0.01 && $0.bounds.width > 40 }.map { "\(type(of: $0)):\(r(drawn($0)))" }
+        parts.append("plates=[\(plates.joined(separator: " "))]")
+        if let content = tabs.bottomAccessory?.contentView {
+            parts.append("acc=\(r(drawn(content))) env=\(content.traitCollection.tabAccessoryEnvironment.rawValue)")
+            if let host = content.superview { parts.append("accHost=\(type(of: host)):\(r(drawn(host)))") }
+        } else {
+            parts.append("acc=nil")
+        }
+        let line = parts.joined(separator: " ")
+        guard line != lastTabs else { return }
+        lastTabs = line
+        lines.append(String(format: "%.4f %.3f tabs %@", CACurrentMediaTime(), Date().timeIntervalSince1970, line))
+    }
+
+    private func flush() {
+        guard !lines.isEmpty, let handle = try? FileHandle(forWritingTo: Self.file) else { return }
+        handle.seekToEndOfFile()
+        handle.write(Data((lines.joined(separator: "\n") + "\n").utf8))
+        try? handle.close()
+        lines = []
+    }
+}
+#endif

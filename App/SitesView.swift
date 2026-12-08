@@ -1215,8 +1215,9 @@ struct SiteCard: View {
         .opacity(dimmed ? 0.45 : 1)
     }
 
-    /// Which engine runs a source is an implementation detail; only built-in sources say so.
-    private var engine: String? { site.isBuiltIn ? L10n.text("Recommended") : nil }
+    /// Which engine runs a source is an implementation detail; only built-in sources say so. A drive or media server
+    /// from Cloud Files is built in too, but it is the viewer's own, not a source Yingxia recommends (#3597).
+    private var engine: String? { site.isBuiltIn && !site.isCloudFiles ? L10n.text("Recommended") : nil }
 }
 
 /// A launcher tile's own surface (source cards, live playlists).
@@ -1504,7 +1505,7 @@ private struct SourceOrderRow: View {
     #endif
     var body: some View {
         let label = SourceLabel(site.name)
-        let detail = (label.parts.dropFirst() + [site.isBuiltIn ? L10n.text("Recommended") : nil].compactMap { $0 }).joined(separator: " · ")
+        let detail = (label.parts.dropFirst() + [site.isBuiltIn && !site.isCloudFiles ? L10n.text("Recommended") : nil].compactMap { $0 }).joined(separator: " · ")
         HStack(spacing: 12) {
             Text(rank, format: .number).font(caption.weight(.semibold)).monospacedDigit()
                 .foregroundStyle(rank <= 3 ? Color.primary : Color.secondary)
@@ -2099,6 +2100,7 @@ struct SiteView: View {
                                 .frame(width: 44, height: 44)
                                 .background(.ultraThinMaterial, in: Circle())
                         }
+                        .buttonStyle(.plain)
                         .padding(16)
                         .accessibilityLabel(L10n.text("Back to Top"))
                         .transition(.opacity)
@@ -2198,14 +2200,28 @@ struct SiteView: View {
         !showsBilibiliTVSpace
         #endif
     }
-    /// The categories with the viewer's pinned ones first, in pin order; the rest keep the source's order.
+    /// Every category in the viewer's order once they have arranged the row (#4157), hidden ones
+    /// included; until then the pinned ones first, in pin order, and the rest in the source's order.
     private var categoryPinScope: String { PinnedTabs.scope(site: site, origin: origin) }
+    private var allCategories: [TVCore.Category] {
+        let listed = browser.categories.filter { !($0.isRecommendations && browser.hasRecommendations) }
+        return store.tabLayout.hasOrder(scope: categoryPinScope)
+            ? store.tabLayout.arrange(listed, scope: categoryPinScope, id: \.id)
+            : store.pinnedTabs.arrange(listed, scope: categoryPinScope, id: \.id)
+    }
+    /// The categories the row shows: `allCategories` without the ones the viewer hid.
     private var orderedCategories: [TVCore.Category] {
-        store.pinnedTabs.arrange(browser.categories.filter { !($0.isRecommendations && browser.hasRecommendations) },
-                                 scope: categoryPinScope, id: \.id)
+        allCategories.filter { !store.tabLayout.isHidden(scope: categoryPinScope, id: $0.id) }
     }
     private var categoryBar: some View {
-        ChipRow(scrollTo: browser.query.isEmpty ? browser.category : nil) {
+        // Worked out once per drawing, not again for every chip and its menu.
+        let scope = categoryPinScope
+        let all = allCategories
+        let allIDs = all.map(\.id)
+        let orderedCategories = all.filter { !store.tabLayout.isHidden(scope: scope, id: $0.id) }
+        let visibleIDs = orderedCategories.map(\.id)
+        let hiddenCategories = all.filter { store.tabLayout.isHidden(scope: scope, id: $0.id) }
+        return ChipRow(scrollTo: browser.query.isEmpty ? browser.category : nil) {
             GlassGroup(spacing: 8) {
                 HStack(spacing: 8) {
                     if browser.hasRecommendations {
@@ -2214,28 +2230,62 @@ struct SiteView: View {
                     // The source's own "推荐" category beside the chip above would be a second chip with the same name
                     // (#2209). Without home videos there is no chip above, and the source's category stays: the page
                     // opens on it.
-                    ForEach(orderedCategories) { item in
-                        let pinned = store.pinnedTabs.contains(scope: categoryPinScope, id: item.id)
+                    ForEach(Array(orderedCategories.enumerated()), id: \.element.id) { index, item in
+                        let pinned = store.pinnedTabs.contains(scope: scope, id: item.id)
                         Chip(title: item.name, selected: browser.query.isEmpty && browser.category == item.id, symbol: pinned ? "pin.fill" : nil) {
                             query = ""
                             let filters = CategoryFilter.initialChoices(item.filters)
                             startRequest { await browser.load(.list(category: item.id, query: "", page: 1, filters: filters), client: client) }
                         }
                         .id(item.id)
-                        .pinTabMenu(pinned: pinned) {
-                            store.pinnedTabs.toggle(scope: categoryPinScope, id: item.id)
+                        .tabLayoutMenu(pinned: pinned, canMoveLeft: index > 0, canMoveRight: index < orderedCategories.count - 1, pin: {
+                            store.pinnedTabs.toggle(scope: scope, id: item.id)
+                            // In an arranged row the pin also takes the front place, as it does unarranged.
+                            if !pinned, store.tabLayout.hasOrder(scope: scope) {
+                                store.tabLayout.saveOrder(scope: scope, ids: [item.id] + allIDs.filter { $0 != item.id })
+                            }
                             // Pinning selects the tab too: the strip scrolls its new front spot into view.
                             if !pinned {
                                 query = ""
                                 let filters = CategoryFilter.initialChoices(item.filters)
                                 startRequest { await browser.load(.list(category: item.id, query: "", page: 1, filters: filters), client: client) }
                             }
-                        }
+                        }, move: { offset in
+                            store.tabLayout.move(scope: scope, id: item.id, by: offset, current: allIDs, visible: visibleIDs)
+                        }, hide: {
+                            store.tabLayout.setHidden(scope: scope, id: item.id, true, current: allIDs)
+                            // Hiding the open category leaves its list under no chip: go home instead.
+                            if browser.category == item.id { query = ""; startRequest { await home() } }
+                        })
                     }
+                    if !hiddenCategories.isEmpty { hiddenCategoryMenu(hiddenCategories, scope: scope, current: allIDs) }
                 }
             }.padding(.vertical, 4)
         }
     }
+
+    /// The row's hidden chips, to bring one (or all) back (#4157).
+    @ViewBuilder private func hiddenCategoryMenu(_ hidden: [TVCore.Category], scope: String, current: [String]) -> some View {
+        Menu {
+            ForEach(hidden) { item in
+                Button(item.name) { store.tabLayout.setHidden(scope: scope, id: item.id, false, current: current) }
+            }
+            Divider()
+            Button(L10n.text("Show All")) { store.tabLayout.showAll(scope: scope) }
+        } label: {
+            #if os(tvOS)
+            Text(L10n.text("Hidden"))
+            #else
+            FilterChipLabel(title: L10n.text("Hidden"))
+            #endif
+        }
+        #if os(tvOS)
+        .menuStyle(.button)
+        .buttonStyle(DiscoverTVChipStyle(active: false))
+        #endif
+        .accessibilityIdentifier("site.categories.hidden")
+    }
+
     @ViewBuilder private var loadMoreFooter: some View {
         if let message = browser.moreError {
             VStack(spacing: 12) {
@@ -4677,6 +4727,7 @@ extension VideoDetailView {
                                 Spacer(minLength: 8)
                                 episodesSourceControls(items)
                                 if all { allEpisodesButton }
+                                if embed != nil { embeddedCacheButton }
                             }
                             // Too wide for one line (a long season or source name, a large text size): the line ran off
                             // the screen's edge. The source and season then sit on a line of their own under the heading.
@@ -4685,17 +4736,23 @@ extension VideoDetailView {
                                     episodesHeading(items)
                                     Spacer(minLength: 8)
                                     if all { allEpisodesButton }
+                                    if embed != nil { embeddedCacheButton }
                                 }
                                 HStack(spacing: 8) { episodesSourceControls(items) }
                             }
                         }
                         if embed != nil { embeddedSource }
                     } else if flags.count > 1 {
-                        Text(L10n.text("Lines")).font(.headline)
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text(L10n.text("Lines")).font(.headline)
+                            // With one video but several lines, no episode card carries the size (#4762).
+                            singleVideoSize
+                        }
                     } else if flags.count == 1, !activeFlag.isEmpty {
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
                             Text(L10n.text("Lines")).font(.headline)
                             singleLineName
+                            singleVideoSize
                         }
                     }
                     watchLines
@@ -4724,6 +4781,22 @@ extension VideoDetailView {
         } else if SeasonsButton.offered(for: video, episodes: items.count, site: client.site) {
             SeasonsButton(video: video, client: client, capsule: true, appColorScheme: embed?.appColorScheme)
         }
+    }
+
+    /// Cache on Discover's title page, as on the source's own page (#1777): a round glass button at the end of the
+    /// heading line, like the order button, so it never pushes the source and season onto a line of their own.
+    private var embeddedCacheButton: some View {
+        Button { choosingDownloads = true } label: {
+            Image(systemName: "arrow.down.circle")
+                .font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                .frame(width: 32, height: 32)
+                .glassOrFill(.regular.interactive(), Color.clear, in: Circle())
+                .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(L10n.text("Cache"))
+        .accessibilityLabel(L10n.text("Cache"))
+        .accessibilityIdentifier("discover.sources.cache")
     }
 
     private var allEpisodesButton: some View {
@@ -4805,6 +4878,16 @@ extension VideoDetailView {
         if flags.count == 1, !activeFlag.isEmpty {
             Text(SourceLabel(activeFlag).text).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                 .accessibilityIdentifier("watch.lineName")
+        }
+    }
+
+    /// The file size of the only video, read from its file name ("18.4G"), when the name gives one. A single video has no
+    /// episode card to carry it, so it sits beside the Lines heading, with one line or several (#4762). It keeps its
+    /// width: a long line name gives way first.
+    @ViewBuilder private var singleVideoSize: some View {
+        if let size = activeEpisodes.first.flatMap({ episodeDetails[$0.id]?.size }), !size.isEmpty {
+            Text(size).font(.subheadline).monospacedDigit().foregroundStyle(.secondary).lineLimit(1).layoutPriority(1)
+                .accessibilityIdentifier("watch.fileSize")
         }
     }
 
@@ -5083,6 +5166,15 @@ extension VideoDetailView {
             ownDriveSignInView(drive)
         }
         #endif
+        // The episode picker behind the heading's Cache button, as on the full page (#1777).
+        .downloadPicker(isPresented: $choosingDownloads) {
+            DownloadPicker(video: video, site: client.site, flag: activeFlag,
+                           episodes: activeEpisodes) { count in
+                guard count > 0 else { return }
+                withAnimation(.smooth(duration: 0.2)) { queuedNotice = count }
+                Task { try? await Task.sleep(for: .seconds(6)); withAnimation(.smooth(duration: 0.2)) { queuedNotice = nil } }
+            }
+        }
         .overlay { qualityDialog }
         .onChange(of: choosingQuality) { _, open in if !open && !busy { loadingEpisode = nil } }
     }
@@ -5136,6 +5228,17 @@ extension VideoDetailView {
                     seasonControl
                 } else if SeasonsButton.offered(for: video, episodes: items.count, site: client.site) {
                     SeasonsButton(video: video, client: client, appColorScheme: embed.appColorScheme)
+                }
+                // Cache, as on the source's own page: the embed had no way to it (#1777).
+                if detail?.episodes.isEmpty == false {
+                    Button { choosingDownloads = true } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "arrow.down.circle").accessibilityHidden(true)
+                            Text(L10n.text("Cache")).lineLimit(1)
+                        }
+                    }
+                    .glassPill()
+                    .accessibilityIdentifier("discover.sources.cache")
                 }
             }
             .focusSection()

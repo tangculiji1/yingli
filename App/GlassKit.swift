@@ -1136,6 +1136,24 @@ extension View {
     func pinTabMenu(pinned: Bool, toggle: @escaping () -> Void) -> some View {
         contextMenu { PinTabButton(pinned: pinned, toggle: toggle) }
     }
+
+    /// A source category chip's long-press menu (#4157): pin it, move it one place either way, or
+    /// hide it. A move past either end is left out rather than shown dead.
+    func tabLayoutMenu(pinned: Bool, canMoveLeft: Bool, canMoveRight: Bool,
+                       pin: @escaping () -> Void, move: @escaping (Int) -> Void, hide: @escaping () -> Void) -> some View {
+        contextMenu {
+            PinTabButton(pinned: pinned, toggle: pin)
+            if canMoveLeft {
+                Button { move(-1) } label: { Label(L10n.text("Move Left"), systemImage: "arrow.left") }
+            }
+            if canMoveRight {
+                Button { move(1) } label: { Label(L10n.text("Move Right"), systemImage: "arrow.right") }
+            }
+            Button(role: .destructive, action: hide) {
+                Label(L10n.text("Hide"), systemImage: "eye.slash")
+            }
+        }
+    }
 }
 
 struct Chip: View {
@@ -1459,8 +1477,14 @@ struct PosterImage: View {
         artwork(shown)
         .contentShape(.rect)
         .task(id: Request(resource: resource, pixels: pixels, shape: shape)) {
-            bitmap = nil
+            // Only real changes: each write here evaluates the cover again, and a rail's cards all appear at once.
+            if bitmap != nil { bitmap = nil }
             guard let resource else { return }
+            // The loader already holds it, and `shown` drew it in the first frame: nothing to load or to set.
+            if let cached = PosterLoader.shared.cached(resource, pixels: pixels, shape: shape) {
+                if let aspect, aspect.wrappedValue != cached.aspect { aspect.wrappedValue = cached.aspect }
+                return
+            }
             // A cover that failed once usually loads on a second try: the CDN hiccuped, or the card came on
             // screen before its source was ready. Ask again after a moment, once, instead of leaving the
             // placeholder until the viewer scrolls away and back (#1432).

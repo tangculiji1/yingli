@@ -165,25 +165,6 @@ struct PGSSubtitleImage: View {
     }
 }
 
-/// The decoded bitmap already contains every line, including the gap between two languages.
-struct PGSSubtitleImage: View {
-    let frame: StyledSubtitleFrame
-    let style: SubtitleStyle
-    let picture: CGRect
-    let visible: CGRect
-
-    var body: some View {
-        if let image = frame.image {
-            let rect = frame.pgsImageRect(in: picture, visible: visible, style: style)
-            Image(decorative: image, scale: 1)
-                .resizable()
-                .frame(width: rect.width, height: rect.height)
-                .subtitleDynamicRange(style)
-                .position(x: rect.midX, y: rect.midY)
-        }
-    }
-}
-
 /// A view with one layer showing a styled subtitle frame's image where the frame puts it, scaled from the pixels it was
 /// drawn at to the view's points.
 private struct StyledSubtitleLayer {
