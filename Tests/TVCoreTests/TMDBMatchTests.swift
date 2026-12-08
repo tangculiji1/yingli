@@ -66,7 +66,7 @@ struct TMDBMatchTests {
 
     @Test func storeKeepsChoicesAndExpiresAnswers() async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        let store = TMDBMatchStore(cacheURL: folder.appending(path: "c.json"), choicesURL: folder.appending(path: "p.json"))
+        let store = TMDBMatchStore(database: LookupDatabase.open(url: folder.appending(path: "c.sqlite")), choicesURL: folder.appending(path: "p.json"))
         let answer = TMDBMatch.Answer(status: .notFound, match: nil, season: nil, numbering: .season, unmatched: "", candidates: [], details: nil)
         let now = Date()
         await store.save(answer, for: "a|1", now: now)
@@ -85,7 +85,7 @@ struct TMDBMatchTests {
         #expect(await store.answer(for: "b|1", now: now.addingTimeInterval(8 * 86400)) == nil)
         #expect(await store.update(try details(season: 2, episodes: 9, seasons: [(2, 10)]), for: "a|1") == nil)
         await store.choose(.work(.tv, 7, season: 2), for: "a|1")
-        let reopened = TMDBMatchStore(cacheURL: folder.appending(path: "c.json"), choicesURL: folder.appending(path: "p.json"))
+        let reopened = TMDBMatchStore(database: LookupDatabase.open(url: folder.appending(path: "c.sqlite")), choicesURL: folder.appending(path: "p.json"))
         #expect(await reopened.choice(for: "a|1") == .work(.tv, 7, season: 2))
     }
 
@@ -113,6 +113,13 @@ struct TMDBMatchTests {
         #expect(TMDBMatch.skipsSource(key: "q", api: "https://x/music.js"))
         #expect(!TMDBMatch.skipsSource(key: "Bili", api: "csp_BiliGuard"))
         #expect(!TMDBMatch.skipsSource(key: "光影", api: "csp_T4Guard"))
+        // Audio-only spiders serve nothing TMDB lists either (#1240).
+        #expect(TMDBMatch.skipsSource(key: "q", api: "csp_TingShu"))
+        #expect(TMDBMatch.skipsSource(key: "q", api: "csp_XiMaLaYa"))
+        #expect(TMDBMatch.skipsSource(key: "q", api: "csp_AudioBook"))
+        #expect(TMDBMatch.skipsSource(key: "q", api: "csp_Tingshu275Guard"))
+        // A source named for listening, on a video spider, is still looked up: names are never read.
+        #expect(!TMDBMatch.skipsSource(key: "有声小说", api: "csp_XBPQ"))
     }
 
     @Test func progressLinesDecode() throws {

@@ -186,7 +186,7 @@ private func resolver(_ providers: [any MusicStreamProvider], health: MusicHealt
 @Test func catalogAnswersParse() throws {
     let qq = try JSONDecoder().decode(JSONValue.self, from: Data("""
     {"code":0,"req":{"code":0,"data":{"body":{"item_song":[
-      {"mid":"004Z8Ihr0JIu5s","name":"七里香","title":"七里香","singer":[{"name":"周杰伦","mid":"0025NhlN2yWrP4"}],
+      {"id":4834066,"mid":"004Z8Ihr0JIu5s","name":"七里香","title":"七里香","singer":[{"name":"周杰伦","mid":"0025NhlN2yWrP4"}],
        "album":{"mid":"003DFRzD192KKD","name":"七里香"},"interval":299,"time_public":"2004-08-03","genre":1,"language":0},
       {"mid":"002ZKnKQ34rbZu","name":"七里香","title":"七里香 (Live)","singer":[{"name":"周杰伦"}],"album":{"mid":"","name":"无与伦比"},"interval":302,
        "time_public":"","genre":66,"language":7},
@@ -197,6 +197,17 @@ private func resolver(_ providers: [any MusicStreamProvider], health: MusicHealt
     #expect(tracks[0].id == "qq:004Z8Ihr0JIu5s" && tracks[0].duration == 299 && tracks[0].artists == ["周杰伦"])
     #expect(tracks[0].artwork?.absoluteString == "https://y.gtimg.cn/music/photo_new/T002R300x300M000003DFRzD192KKD.jpg")
     #expect(tracks[1].tags == [.live] && tracks[1].artwork == nil)
+    #expect(tracks[0].qqSongID == "4834066" && tracks[1].qqSongID == nil)
+    #expect(try JSONDecoder().decode(MusicTrack.self, from: JSONEncoder().encode(tracks[0])) == tracks[0])
+    // Missing the new field is the format of existing favorites and playback history.
+    let old = MusicTrack(platform: .qq, songID: "old-mid", title: "Old song", artists: ["Artist"])
+    let saved = try JSONEncoder().encode(old)
+    let oldJSON = try #require(try JSONSerialization.jsonObject(with: saved) as? [String: Any])
+    #expect(oldJSON["qqSongID"] == nil)
+    #expect(try JSONDecoder().decode(MusicTrack.self, from: saved).qqSongID == nil)
+    let neteaseCopy = MusicTrack(platform: .netease, songID: "copy", title: "七里香", artists: ["周杰伦"], duration: 299)
+    let merged = MusicMatching.merge([[neteaseCopy], [tracks[0]]])
+    #expect(merged.count == 1 && merged[0].qqSongID == "4834066" && merged[0].ids[.qq] == "004Z8Ihr0JIu5s")
     // Year, genre and language for the search filters (#649); codes QQ doesn't name are left out.
     #expect(tracks[0].year == 2004 && tracks[0].genre == .pop && tracks[0].language == .mandarin)
     #expect(tracks[1].year == nil && tracks[1].genre == nil && tracks[1].language == nil)
@@ -576,6 +587,169 @@ private struct SourcesProvider: MusicStreamAlternatives {
     #expect(selection.attempts.map(\.candidate.provider) == [.vkeys, .gdstudio])
 }
 
+@Test(arguments: [true, false]) func foregroundAlternatePlaysBeforeTheSlowPreferredCatalog(alreadyMatched: Bool) async throws {
+    try await checkForegroundAlternate(alreadyMatched: alreadyMatched, primaryCooling: false)
+}
+
+@Test func foregroundAlternateCanPreemptACoolingPreferredCatalogAfterMatching() async throws {
+    try await checkForegroundAlternate(alreadyMatched: false, primaryCooling: true)
+}
+
+@Test(arguments: ["early", "fast", "preferred", "background", "alternateCooling"])
+func onlyPendingForegroundLosslessOnlyWakesTheExistingMatcherEarly(_ scenario: String) async throws {
+    let track = qqTrack("寻找", ["范玮琪"], duration: 257, id: "qqmid")
+    let searches = SearchCount(), started = TestSignal(), health = MusicHealth(file: nil)
+    let first = FakeProvider(id: .vkeys, platforms: [.qq]) { _ in
+        started.fire()
+        if scenario != "fast" { try await Task.sleep(for: .seconds(3)) }
+        return stream("/flac/16/44100/257")
+    }
+    let alternate = FakeProvider(id: .gdstudio, platforms: [.netease]) { _ in stream("/flac/16/44100/257") }
+    if scenario == "alternateCooling" {
+        let key = MusicHealth.key(MusicProviderID.gdstudio.rawValue, .netease, .resolve)
+        await health.record(key, error: .timeout)
+        await health.record(key, error: .timeout)
+    }
+    let matching = FakeCatalog(platform: .netease) { _ in
+        await started.wait()
+        searches.add()
+        return [neteaseTrack("寻找", ["范玮琪"], duration: 257, id: "5257")]
+    }
+    // No fixed total time: the lookup's own delay is a minute, so only the early start can search in time.
+    let resolver = MusicResolver(routes: .test, providers: [first, alternate], prober: MusicProber(transport: audioTransport(), inspector: nil),
+                                 health: health, companions: MusicCompanionFinder(catalogs: [matching]), lookupDelay: 60)
+    let choice = try await resolver.select(track, preference: scenario == "preferred" ? .losslessPreferred : .losslessOnly,
+                                           hedgeSlowLX: scenario != "background")
+    #expect(searches.count == (scenario == "early" ? 1 : 0))
+    #expect(choice.candidate.provider == (scenario == "early" ? .gdstudio : .vkeys))
+}
+
+@Test(arguments: [true, false])
+func foregroundAlternateSkipsAnExhaustedMatchedChannel(healthyAlreadyMatched: Bool) async throws {
+    var track = qqTrack("寻找", ["范玮琪"], duration: 257, id: "qqmid")
+    track.ids[.netease] = "5257"
+    if healthyAlreadyMatched { track.ids[.migu] = "miguid" }
+    let health = MusicHealth(file: nil), searches = SearchCount(), exhaustedCalls = SearchCount()
+    let limit = try #require(MusicHealth.budget(MusicProviderID.gdstudio.rawValue))
+    for _ in 0..<limit { try await health.admit(MusicProviderID.gdstudio.rawValue) }
+    let primary = FakeProvider(id: .vkeys, platforms: [.qq]) { _ in
+        try await Task.sleep(for: .seconds(3))
+        return stream("/flac/16/44100/257")
+    }
+    let exhausted = FakeProvider(id: .gdstudio, platforms: [.netease]) { _ in
+        exhaustedCalls.add()
+        return stream("/flac/16/44100/257")
+    }
+    let healthy = FakeProvider(id: .lx, platforms: [.migu]) { id in
+        #expect(id == "miguid")
+        return stream("/flac/16/44100/257")
+    }
+    let matching = FakeCatalog(platform: .migu) { _ in
+        searches.add()
+        return [MusicTrack(platform: .migu, songID: "miguid", title: "寻找", artists: ["范玮琪"], duration: 257)]
+    }
+    let routes = MusicRoutes(order: [.init(.qq, .vkeys), .init(.netease, .gdstudio), .init(.migu, .lx)], primaries: 0)
+    let resolver = MusicResolver(routes: routes, providers: [primary, exhausted, healthy], prober: MusicProber(transport: audioTransport(), inspector: nil),
+                                 health: health, companions: MusicCompanionFinder(catalogs: [matching]), lookupDelay: 60)
+    let choice = try await resolver.select(track, preference: .losslessOnly, hedgeSlowLX: true)
+    #expect(choice.candidate.platform == .migu)
+    #expect(exhaustedCalls.count == 0)
+    #expect(searches.count == (healthyAlreadyMatched ? 0 : 1))
+}
+
+private func checkForegroundAlternate(alreadyMatched: Bool, primaryCooling: Bool) async throws {
+    var track = qqTrack("寻找", ["范玮琪"], duration: 257, id: "qqmid")
+    if alreadyMatched { track.ids[.netease] = "5257" }
+    let started = TestSignal(), health = MusicHealth(file: nil)
+    if primaryCooling {
+        let key = MusicHealth.key(MusicProviderID.vkeys.rawValue, .qq, .resolve)
+        await health.record(key, error: .timeout)
+        await health.record(key, error: .timeout)
+        #expect(await health.failing(key))
+    }
+    let slow = FakeProvider(id: .vkeys, platforms: [.qq]) { _ in
+        started.fire()
+        try await Task.sleep(for: .seconds(30))
+        return stream("/flac/16/44100/257")
+    }
+    let alternate = FakeProvider(id: .gdstudio, platforms: [.netease]) { id in
+        #expect(id == "5257")
+        return stream("/flac/16/44100/257")
+    }
+    let matching = FakeCatalog(platform: .netease) { _ in
+        await started.wait()
+        return [neteaseTrack("寻找", ["范玮琪"], duration: 257, id: "5257")]
+    }
+    var routes = MusicRoutes.test
+    routes.primaries = 0
+    let resolver = MusicResolver(routes: routes, providers: [slow, alternate], prober: MusicProber(transport: audioTransport(), inspector: nil),
+                                 health: health, companions: MusicCompanionFinder(catalogs: [matching]), lookupDelay: 0)
+    let choice = try await resolver.select(track, preference: .losslessOnly, hedgeSlowLX: true)
+    #expect(choice.candidate.provider == .gdstudio && choice.track.ids[.netease] == "5257")
+    #expect(choice.attempts.map(\.candidate.provider) == [.gdstudio])
+    #expect(choice.untried.contains { $0.provider == .vkeys && $0.songID == "qqmid" })
+}
+
+@Test(.timeLimit(.minutes(1))) func foregroundWinnerPreservesNewlyMatchedRecoveryChannels() async throws {
+    var track = qqTrack("寻找", ["范玮琪"], duration: 257, id: "qqmid")
+    track.ids[.netease] = "5257"
+    let miguAnswered = TestSignal()
+    let primary = FakeProvider(id: .vkeys, platforms: [.qq]) { _ in
+        try await Task.sleep(for: .seconds(30))
+        return stream("/flac/16/44100/257")
+    }
+    let netease = FakeProvider(id: .gdstudio, platforms: [.netease]) { _ in
+        await miguAnswered.wait()
+        return stream("/flac/16/44100/257")
+    }
+    let migu = FakeProvider(id: .lx, platforms: [.migu]) { _ in
+        Issue.record("A newly matched recovery channel was tried before the known alternate")
+        return stream("/flac/16/44100/257")
+    }
+    let matching = FakeCatalog(platform: .migu) { _ in
+        defer { miguAnswered.fire() }
+        return [MusicTrack(platform: .migu, songID: "miguid", title: "寻找", artists: ["范玮琪"], duration: 257)]
+    }
+    let routes = MusicRoutes(order: [.init(.qq, .vkeys), .init(.netease, .gdstudio), .init(.migu, .lx)], primaries: 0)
+    let resolver = MusicResolver(routes: routes, providers: [primary, netease, migu], prober: MusicProber(transport: audioTransport(), inspector: nil),
+                                 health: MusicHealth(file: nil), companions: MusicCompanionFinder(catalogs: [matching]), lookupDelay: 0)
+    let choice = try await resolver.select(track, preference: .losslessOnly, hedgeSlowLX: true)
+    #expect(choice.candidate.platform == .netease && choice.probe.format.isLossless)
+    #expect(choice.attempts.map(\.candidate.platform) == [.netease])
+    #expect(choice.untried.map(\.platform) == [.qq, .migu])
+    #expect(choice.untried.last?.songID == "miguid")
+}
+
+@Test(arguments: ["lossy", "preview", "different", "cooling"])
+func foregroundAlternateCannotDisplaceQQWithAnUnverifiedResult(scenario: String) async throws {
+    let track = qqTrack("寻找", ["范玮琪"], duration: 257, id: "qqmid")
+    let slow = FakeProvider(id: .vkeys, platforms: [.qq]) { _ in
+        try await Task.sleep(for: .seconds(4))
+        return stream("/flac/16/44100/257")
+    }
+    let calls = SearchCount(), health = MusicHealth(file: nil)
+    let alternate = FakeProvider(id: .gdstudio, platforms: [.netease]) { _ in
+        calls.add()
+        return switch scenario {
+        case "lossy": stream("/mp3/257")
+        case "preview": stream("/flac/16/44100/30")
+        default: stream("/flac/16/44100/257")
+        }
+    }
+    if scenario == "cooling" {
+        await health.record(MusicHealth.key(MusicProviderID.gdstudio.rawValue, .netease, .resolve), error: .rateLimited(until: Date().addingTimeInterval(60)))
+    }
+    let matching = FakeCatalog(platform: .netease) { _ in
+        [neteaseTrack(scenario == "different" ? "寻找 (Live)" : "寻找", ["范玮琪"], duration: 257, id: "5257")]
+    }
+    let resolver = MusicResolver(routes: .test, providers: [slow, alternate], prober: MusicProber(transport: audioTransport(), inspector: nil),
+                                 health: health, companions: MusicCompanionFinder(catalogs: [matching]), lookupDelay: 0)
+    let choice = try await resolver.select(track, preference: .losslessPreferred, hedgeSlowLX: true)
+    #expect(choice.candidate.provider == .vkeys && choice.probe.format.isLossless)
+    #expect(calls.count == (scenario == "different" || scenario == "cooling" ? 0 : 1))
+    #expect(choice.untried.contains { $0.provider == .gdstudio } == (scenario != "different"))
+}
+
 /// A channel that answers before the lookup's delay is up never waits for it, and no catalog is searched: a search
 /// for every song played or prepared is more than the catalogs allow (#2662). The delay is one no busy Mac outlasts:
 /// at one second, the whole suite running made the channel itself take longer, and the lookup then rightly searched.
@@ -618,6 +792,28 @@ private struct SourcesProvider: MusicStreamAlternatives {
     let returned = ContinuousClock.now
     await stopped.wait()
     #expect(ContinuousClock.now - returned < .seconds(5))
+}
+
+/// A song's own channel answering after the lookup found it in another catalog keeps that catalog's channels untried,
+/// so a stream that then gives no sound can move to them instead of the song being skipped (#4837).
+@Test(.timeLimit(.minutes(1))) func aLateAnswerKeepsTheOtherCatalogsChannels() async throws {
+    let track = qqTrack("寻找", ["范玮琪"], duration: 257, id: "qqmid")
+    let searched = TestSignal()
+    let netease = FakeCatalog(platform: .netease) { _ in
+        searched.fire()
+        return [neteaseTrack("寻找", ["范玮琪"], duration: 257.1, id: "5257")]
+    }
+    let vkeys = FakeProvider(id: .vkeys, platforms: [.qq]) { _ in
+        await searched.wait()
+        try await Task.sleep(for: .seconds(1))
+        return stream("/flac/16/44100/257")
+    }
+    let gd = FakeProvider(id: .gdstudio, platforms: [.netease]) { _ in stream("/flac/16/44100/257.2") }
+    let resolver = MusicResolver(routes: .test, providers: [vkeys, gd], prober: MusicProber(transport: audioTransport(), inspector: nil),
+                                 health: MusicHealth(file: nil), companions: MusicCompanionFinder(catalogs: [netease]), lookupDelay: 0)
+    let selection = try await resolver.select(track, preference: .losslessPreferred)
+    #expect(selection.candidate.provider == .vkeys)
+    #expect(selection.untried.contains { $0.provider == .gdstudio && $0.platform == .netease && $0.songID == "5257" })
 }
 
 /// With no other channel left to ask, the lookup starts at once instead of waiting out its delay.
@@ -706,6 +902,85 @@ private final class SearchCount: @unchecked Sendable {
     let refreshed = try await resolver.refresh(first.candidate, track: track, preference: .losslessPreferred, cache: cache)
     #expect(refreshed.stream.url != first.stream.url)
     #expect(MusicRecovery.canResume(from: first.probe, to: refreshed.probe))
+}
+
+@Test func refreshRejectsLossyAudioOnlyWhenThePreferenceRequiresLossless() async throws {
+    let track = qqTrack("寻找", ["范玮琪"], duration: 257, id: "qqmid")
+    let lossy = FakeProvider(id: .vkeys, platforms: [.qq]) { _ in stream("/mp3/257") }
+    let resolver = resolver([lossy])
+    let candidate = try #require(resolver.candidates(for: track).first)
+    await #expect(throws: MusicProviderError.notLossless) {
+        try await resolver.refresh(candidate, track: track, preference: .losslessOnly, cache: MusicStreamCache())
+    }
+    let choice = try await resolver.refresh(candidate, track: track, preference: .losslessPreferred, cache: MusicStreamCache())
+    #expect(choice.degraded && !choice.probe.format.isLossless)
+}
+
+@Test(arguments: ["complete", "unknown", "lossy", "preview"])
+func losslessRecoverySwitchRequiresAVerifiedCompleteStream(profile: String) async throws {
+    var track = qqTrack("寻找", ["范玮琪"], duration: 257, id: "qqmid")
+    track.ids[.netease] = "netease-id"
+    let response: (path: String, failure: MusicProviderError?) = switch profile {
+    case "unknown": ("/flac/16/44100/0", .notLossless)
+    case "lossy": ("/mp3/257", .notLossless)
+    case "preview": ("/flac/16/44100/30", .preview(30))
+    default: ("/flac/16/44100/257", nil)
+    }
+    let requests = Counter()
+    let primary = FakeProvider(id: .vkeys, platforms: [.qq]) { _ in
+        guard requests.next() == 1 else { throw MusicProviderError.noResource }
+        return stream("/flac/16/44100/257")
+    }
+    let backup = FakeProvider(id: .gdstudio, platforms: [.netease]) { _ in stream(response.path) }
+    let routes = MusicRoutes(order: [.init(.qq, .vkeys), .init(.netease, .gdstudio)], primaries: 0)
+    let resolver = MusicResolver(routes: routes, providers: [primary, backup], prober: .init(transport: audioTransport(), inspector: nil),
+                                 health: MusicHealth(file: nil))
+    let cache = MusicStreamCache()
+    let playing = try await resolver.select(track, preference: .losslessOnly, cache: cache)
+    var recovery = MusicRecovery()
+    #expect(recovery.next(failed: playing.candidate, untried: playing.untried) == .refresh(playing.candidate))
+    await #expect(throws: MusicProviderError.noResource) {
+        try await resolver.refresh(playing.candidate, track: track, preference: .losslessOnly, cache: cache, requireCompleteLossless: true)
+    }
+    guard case .switchTo(let alternate) = recovery.next(failed: playing.candidate, untried: playing.untried) else {
+        Issue.record("Expected the backup channel after the refresh failed")
+        return
+    }
+    if let failure = response.failure {
+        await #expect(throws: failure) {
+            try await resolver.refresh(alternate, track: track, preference: .losslessOnly, cache: cache, requireCompleteLossless: true)
+        }
+    } else {
+        let restored = try await resolver.refresh(alternate, track: track, preference: .losslessOnly, cache: cache, requireCompleteLossless: true)
+        #expect(restored.probe.format.isLossless && restored.probe.completeness == .complete)
+    }
+}
+
+@Test func losslessRecoveryCanTryAnotherSourceWithinTheSameChannel() async throws {
+    let track = qqTrack("寻找", ["范玮琪"], duration: 257)
+    let lx = SourcesProvider(sources: [("lx:unknown", "/flac/16/44100/0"), ("lx:lossy", "/mp3/257"), ("lx:full", "/flac/16/44100/257")])
+    let resolver = resolver([lx])
+    let candidate = try #require(resolver.candidates(for: track).first)
+    let recovered = try await resolver.refresh(candidate, track: track, preference: .losslessOnly, cache: MusicStreamCache(),
+                                               requireCompleteLossless: true)
+    #expect(recovered.stream.upstream == "lx:full")
+    #expect(recovered.probe.format.isLossless && recovered.probe.completeness == .complete)
+}
+
+/// A song without a known length never has a complete probe: Lossless Only recovery still refreshes it with lossless
+/// audio, and still refuses lossy audio.
+@Test func losslessRecoveryOfASongWithoutALengthNeedsLosslessOnly() async throws {
+    let track = qqTrack("寻找", ["范玮琪"], duration: nil)
+    let flac = FakeProvider(id: .vkeys, platforms: [.qq]) { _ in stream("/flac/16/44100/257") }
+    let candidate = try #require(resolver([flac]).candidates(for: track).first)
+    let recovered = try await resolver([flac]).refresh(candidate, track: track, preference: .losslessOnly, cache: MusicStreamCache(),
+                                                       requireCompleteLossless: true)
+    #expect(recovered.probe.format.isLossless && recovered.probe.completeness == .unknown)
+    let lossy = FakeProvider(id: .vkeys, platforms: [.qq]) { _ in stream("/mp3/257") }
+    await #expect(throws: MusicProviderError.notLossless) {
+        try await resolver([lossy]).refresh(candidate, track: track, preference: .losslessOnly, cache: MusicStreamCache(),
+                                            requireCompleteLossless: true)
+    }
 }
 
 private final class Counter: @unchecked Sendable {

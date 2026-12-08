@@ -16,8 +16,8 @@ settings:
     # a view there is safe, so keep the compile-time checks and drop the runtime trap.
     # https://developer.apple.com/forums/thread/802729
     OTHER_SWIFT_FLAGS: $(inherited) -Xfrontend -disable-dynamic-actor-isolation
-    MARKETING_VERSION: '1.8.42'
-    CURRENT_PROJECT_VERSION: '81'
+    MARKETING_VERSION: '1.8.44'
+    CURRENT_PROJECT_VERSION: '83'
     GENERATE_INFOPLIST_FILE: YES
     INFOPLIST_KEY_CFBundleDisplayName: 影栗
     INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.entertainment
@@ -89,14 +89,14 @@ targetTemplates:
     info:
       path: Config/Info-${target_name}.plist
       properties:
-        CFBundleDisplayName: 影栗
+        CFBundleDisplayName: Yingxia
         CFBundleDevelopmentRegion: en
         CFBundleLocalizations: [en, zh-Hans, zh-Hant, ja, ko]
         YingxiaAppGroup: $(YINGXIA_APP_GROUP)
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     settings:
-      PRODUCT_BUNDLE_IDENTIFIER: com.yingli.player
+      PRODUCT_BUNDLE_IDENTIFIER: $(YINGXIA_APP_ID).widgets
       PRODUCT_NAME: YingxiaWidgets
       SKIP_INSTALL: YES
       APPLICATION_EXTENSION_API_ONLY: YES
@@ -145,7 +145,7 @@ targets:
         # yingxia://import, the link a web page uses to hand over a subscription (#167). The same scheme
         # carries the Douyin sign-in on iPhone, where the target below registers it.
         CFBundleURLTypes:
-          - CFBundleURLName: com.yingchao.handoff
+          - CFBundleURLName: com.tvbox.yingxia.handoff
             CFBundleURLSchemes: [yingxia]
         # Open With: a .json, .m3u, .txt, .py or .js file opens as a subscription (#983, App/TVBoxApp.swift).
         # Alternate, so Yingxia is offered but never becomes the default app for these types.
@@ -154,8 +154,8 @@ targets:
             CFBundleTypeRole: Viewer
             LSHandlerRank: Alternate
             LSItemContentTypes: [public.json, public.m3u-playlist, public.plain-text, public.python-script, com.netscape.javascript-source]
-          # A video or song opened with the app plays where it is (#2755, App/TVBoxApp.swift); MKV and WebM are
-          # declared below for systems that don't know them.
+          # A video or song opened with the app plays where it is (#2755, App/TVBoxApp.swift); MKV, WebM and .vob
+          # are declared below for systems that don't know them.
           - CFBundleTypeName: Video or Audio File
             CFBundleTypeRole: Viewer
             LSHandlerRank: Alternate
@@ -173,6 +173,33 @@ targets:
             UTTypeTagSpecification:
               public.filename-extension: [webm]
               public.mime-type: [video/webm]
+          # Files the app reads that the system doesn't know, so the file pickers, Files and Finder treat them as
+          # their kind rather than as unknown data: subtitles (App/ExternalSubtitles.swift), TTML lyrics
+          # (App/MusicLyricsPicker.swift) and DVD video objects, which Remux plays. Text rather than plain text, so
+          # the Subscription File type above doesn't claim the subtitles.
+          - UTTypeIdentifier: com.jo32.yingxia.subrip
+            UTTypeDescription: SubRip Subtitles
+            UTTypeConformsTo: [public.text]
+            UTTypeTagSpecification:
+              public.filename-extension: [srt]
+              public.mime-type: [application/x-subrip]
+          - UTTypeIdentifier: com.jo32.yingxia.substation-alpha
+            UTTypeDescription: SubStation Alpha Subtitles
+            UTTypeConformsTo: [public.text]
+            UTTypeTagSpecification:
+              public.filename-extension: [ass, ssa]
+              public.mime-type: [text/x-ssa]
+          - UTTypeIdentifier: com.jo32.yingxia.ttml
+            UTTypeDescription: Timed Text Markup
+            UTTypeConformsTo: [public.xml]
+            UTTypeTagSpecification:
+              public.filename-extension: [ttml]
+              public.mime-type: [application/ttml+xml]
+          - UTTypeIdentifier: com.jo32.yingxia.vob
+            UTTypeDescription: DVD Video Object
+            UTTypeConformsTo: [public.movie]
+            UTTypeTagSpecification:
+              public.filename-extension: [vob]
         # Sparkle (App/MacUpdater.swift) picks the appcast for the package in code. Every update must be signed
         # with this key (private half: ~/.sparkle/yingxia_ed25519.key on the release Mac), and so must the appcast.
         SUPublicEDKey: GH90e0snzIFHgk1wn+91KyrD6jbOnOu7sC7GJPWdG6c=
@@ -187,7 +214,7 @@ targets:
       # The app's bundle ID; its widget extension's is this plus .widgets (Docs/widgets.md).
       YINGXIA_APP_ID: com.jo32.yingxia.macos
       YINGXIA_APP_GROUP: WWNM49L69R.$(YINGXIA_APP_ID)
-      PRODUCT_BUNDLE_IDENTIFIER: com.yingli.player
+      PRODUCT_BUNDLE_IDENTIFIER: $(YINGXIA_APP_ID)
       CODE_SIGN_ENTITLEMENTS: Config/macOS/App.entitlements
       ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
   TVBox-iOS:
@@ -245,7 +272,7 @@ targets:
       # PRODUCT_BUNDLE_IDENTIFIER, which would give the extension the app's ID too (Scripts/testflight-upload.sh).
       YINGXIA_APP_ID: com.jo32.yingxia.ios
       YINGXIA_APP_GROUP: group.$(YINGXIA_APP_ID)
-      PRODUCT_BUNDLE_IDENTIFIER: com.yingli.player
+      PRODUCT_BUNDLE_IDENTIFIER: $(YINGXIA_APP_ID)
       # The App Group alone; release scripts pass Config/iOS/iCloud.entitlements and the like (each with the group).
       ICLOUD_ENTITLEMENTS: Config/iOS/App.entitlements
       CODE_SIGN_ENTITLEMENTS: $(ICLOUD_ENTITLEMENTS)
@@ -286,7 +313,7 @@ targets:
                 UISceneDelegateClassName: ExternalDisplaySceneDelegate
         # yingxia://douyin-login, the code an Apple TV shows to receive the Douyin sign-in.
         CFBundleURLTypes:
-          - CFBundleURLName: com.yingchao.handoff
+          - CFBundleURLName: com.tvbox.yingxia.handoff
             CFBundleURLSchemes: [yingxia]
         # The share sheet and Open In: a .json, .m3u, .txt, .py or .js file opens as a subscription (#983,
         # App/TVBoxApp.swift). Alternate, so Yingxia is offered but never becomes the default app for these types;
@@ -296,8 +323,8 @@ targets:
             CFBundleTypeRole: Viewer
             LSHandlerRank: Alternate
             LSItemContentTypes: [public.json, public.m3u-playlist, public.plain-text, public.python-script, com.netscape.javascript-source]
-          # A video or song opened with the app plays where it is (#2755, App/TVBoxApp.swift); MKV, WebM and AVCHD's
-          # .m2ts/.mts are declared below, as iOS doesn't know them (#3847).
+          # A video or song opened with the app plays where it is (#2755, App/TVBoxApp.swift); MKV, WebM, AVCHD's
+          # .m2ts/.mts (#3847), .iso and .vob are declared below, as iOS doesn't know them.
           - CFBundleTypeName: Video or Audio File
             CFBundleTypeRole: Viewer
             LSHandlerRank: Alternate
@@ -321,6 +348,41 @@ targets:
             UTTypeConformsTo: [public.movie]
             UTTypeTagSpecification:
               public.filename-extension: [m2ts, mts]
+          # Files the app reads that the system doesn't know, so the file pickers, Files and Finder treat them as
+          # their kind rather than as unknown data: subtitles (App/ExternalSubtitles.swift), TTML lyrics
+          # (App/MusicLyricsPicker.swift) and DVD video objects, which Remux plays. Text rather than plain text, so
+          # the Subscription File type above doesn't claim the subtitles.
+          - UTTypeIdentifier: com.jo32.yingxia.subrip
+            UTTypeDescription: SubRip Subtitles
+            UTTypeConformsTo: [public.text]
+            UTTypeTagSpecification:
+              public.filename-extension: [srt]
+              public.mime-type: [application/x-subrip]
+          - UTTypeIdentifier: com.jo32.yingxia.substation-alpha
+            UTTypeDescription: SubStation Alpha Subtitles
+            UTTypeConformsTo: [public.text]
+            UTTypeTagSpecification:
+              public.filename-extension: [ass, ssa]
+              public.mime-type: [text/x-ssa]
+          - UTTypeIdentifier: com.jo32.yingxia.ttml
+            UTTypeDescription: Timed Text Markup
+            UTTypeConformsTo: [public.xml]
+            UTTypeTagSpecification:
+              public.filename-extension: [ttml]
+              public.mime-type: [application/ttml+xml]
+          - UTTypeIdentifier: com.jo32.yingxia.vob
+            UTTypeDescription: DVD Video Object
+            UTTypeConformsTo: [public.movie]
+            UTTypeTagSpecification:
+              public.filename-extension: [vob]
+          # macOS's own identifier for disc images, which iOS doesn't know, so .iso files (Sources/TVCore/DiscImage.swift)
+          # are offered by the Video or Audio File type above.
+          - UTTypeIdentifier: public.iso-image
+            UTTypeDescription: ISO Disc Image
+            UTTypeConformsTo: [public.disk-image]
+            UTTypeTagSpecification:
+              public.filename-extension: [iso]
+              public.mime-type: [application/x-iso9660-image]
         LSSupportsOpeningDocumentsInPlace: true
         # The App Group shared with the widgets (Sources/WidgetData/WidgetStorage.swift).
         YingxiaAppGroup: $(YINGXIA_APP_GROUP)
@@ -370,7 +432,7 @@ targets:
       # and JNI entry points with dlsym; keep the global ones that -export_dynamic exports.
       STRIP_STYLE: non-global
       ARCHS: arm64
-      PRODUCT_BUNDLE_IDENTIFIER: com.yingli.player.tv
+      PRODUCT_BUNDLE_IDENTIFIER: com.jo32.yingxia.tv
       # The App Group shared with the Top Shelf extension, plus whatever ICLOUD_ENTITLEMENTS adds: the file of the same
       # name in Config/tvOS (App.entitlements when it is empty).
       CODE_SIGN_ENTITLEMENTS: Config/tvOS/$(ICLOUD_ENTITLEMENTS:file:default=App.entitlements)
@@ -420,14 +482,14 @@ targets:
       - path: TopShelf
       - path: Sources/TVCore/TopShelfSnapshot.swift
     settings:
-      PRODUCT_BUNDLE_IDENTIFIER: com.yingli.player
+      PRODUCT_BUNDLE_IDENTIFIER: com.jo32.yingxia.tv.shelf
       CODE_SIGN_ENTITLEMENTS: Config/tvOS/TopShelf.entitlements
       ARCHS: arm64
       SKIP_INSTALL: YES
     info:
       path: Config/Info-TVBox-TopShelf.plist
       properties:
-        CFBundleDisplayName: 影栗
+        CFBundleDisplayName: Yingxia
         YingxiaAppGroup: group.com.jo32.yingxia.tv
         # App Store Connect refuses an arm64 extension without it (ITMS-90502, 1.7.7 (79)).
         UIRequiredDeviceCapabilities: [arm64]
