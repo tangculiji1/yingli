@@ -1312,6 +1312,30 @@ def remove_pro_dead_code() -> list:
     return done
 
 
+# The iOS app's bundle ID is com.yingli.player (the 1.8.44 sync): upstream's
+# com.jo32.yingxia.ios collides with the Yingxia app on the same phone, so the
+# two cannot coexist. Only the main app's PRODUCT_BUNDLE_IDENTIFIER changes;
+# the widget extension stays $(YINGXIA_APP_ID).widgets and the App Group stays
+# group.$(YINGXIA_APP_ID), so the extension and the group keep working.
+def use_yingli_bundle_id() -> bool:
+    """The iOS app's bundle ID is com.yingli.player, not upstream's."""
+    path = ROOT / "project.yml"
+    text = path.read_text(encoding="utf-8")
+    if "PRODUCT_BUNDLE_IDENTIFIER: com.yingli.player" in text:
+        return False
+    old = ("      YINGXIA_APP_ID: com.jo32.yingxia.ios\n"
+           "      YINGXIA_APP_GROUP: group.$(YINGXIA_APP_ID)\n"
+           "      PRODUCT_BUNDLE_IDENTIFIER: $(YINGXIA_APP_ID)")
+    count = text.count(old)
+    if count != 1:
+        raise SystemExit(f"project.yml: expected 1 iOS bundle ID block, found {count}")
+    new = ("      YINGXIA_APP_ID: com.jo32.yingxia.ios\n"
+           "      YINGXIA_APP_GROUP: group.$(YINGXIA_APP_ID)\n"
+           "      PRODUCT_BUNDLE_IDENTIFIER: com.yingli.player")
+    path.write_text(text.replace(old, new, 1), encoding="utf-8")
+    return True
+
+
 if __name__ == "__main__":
     print(f"renamed {rename_interface_strings()} strings")
     print("widened the file importer" if accept_any_file() else "file importer already widened")
@@ -1366,4 +1390,6 @@ if __name__ == "__main__":
           if free_app_icons() else "BlackGold and Pink icons already free")
     pro = remove_pro_dead_code()
     print(f"Pro dead code removed ({', '.join(pro)})" if pro else "Pro dead code already removed")
+    print("iOS bundle ID is com.yingli.player"
+          if use_yingli_bundle_id() else "iOS bundle ID already com.yingli.player")
 
