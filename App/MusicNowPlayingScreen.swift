@@ -21,6 +21,9 @@ struct MusicNowPlayingScreen: View {
     @State private var showsSongInfo = false
     @State private var showsSkip = false
     @State private var showsLyricsPicker = false
+    /// Music Settings › Lyrics, from the song's menu (#4604): the face, size and colours of the lyrics.
+    @State private var showsLyricsLook = false
+    @State private var showsSound = false
     /// The lyrics' timing over the lines, from the menu; it hides itself again.
     @State private var showsTiming = false
     /// The song's music video, once found (#3715).
@@ -57,6 +60,8 @@ struct MusicNowPlayingScreen: View {
         }
         .onChange(of: skin) { _, skin in MusicSkinAccess.shared.chose(skin) }
         .modifier(MusicSkinRefusalToast())
+        // Add to Playlist › New Playlist… asks for its name here, over the root's (#3551).
+        .musicPlaylistPrompts()
         .task(id: music.track?.artwork) {
             guard let url = music.track?.artwork, let color = await PosterPalette.average(url) else { return }
             withAnimation(.easeInOut(duration: 0.6)) { tint = color }
@@ -100,6 +105,8 @@ struct MusicNowPlayingScreen: View {
         .sheet(isPresented: $showsChannels) { MusicChannelsView() }
         .sheet(isPresented: $showsSongInfo) { MusicSongInfoView() }
         .sheet(isPresented: $showsLyricsPicker) { MusicLyricsPicker() }
+        .sheet(isPresented: $showsLyricsLook) { MusicLyricsSettingsView() }
+        .sheet(isPresented: $showsSound) { MusicSoundView() }
         .sheet(isPresented: $showsSkip) { EpisodeSkipSettingsView(session: music, book: true).preferredColorScheme(.dark) }
     }
 
@@ -319,6 +326,10 @@ struct MusicNowPlayingScreen: View {
                         Label(L10n.text("Chinese Script"), systemImage: "character")
                     }
                 }
+                Button { showsLyricsLook = true } label: {
+                    Label(L10n.text("Lyrics Settings…"), systemImage: "paintpalette")
+                }
+                .accessibilityIdentifier("music.lyricsLook.open")
                 Divider()
             }
             if music.sourceStream != nil {
@@ -326,6 +337,9 @@ struct MusicNowPlayingScreen: View {
             } else {
                 Button { showsChannels = true } label: { Label(L10n.text("Channels"), systemImage: "antenna.radiowaves.left.and.right") }
             }
+            // The quality playing, and another for this song or as the default (#4882); the equalizer and the rest (#1861).
+            if music.offersQuality { MusicQualityMenu() }
+            MusicSoundMenuButton { showsSound = true }
             // A book's intro and outro, for all its chapters (#1486); never a song's.
             if music.canSkip { SkipTimesMenuButton(session: music) { showsSkip = true } }
             // Listening chapters play faster or slower (#2540); songs have no speed.
@@ -342,7 +356,7 @@ struct MusicNowPlayingScreen: View {
             if music.offersRepeat { MusicRepeatPicker(music: music) }
             // The look of this screen; also in Music Settings.
             Picker(selection: $skin) {
-                ForEach(MusicPlayerSkin.offered) { Text($0.name).tag($0) }
+                MusicPlayerStyleChoices()
             } label: {
                 Label(L10n.text("Player Style"), systemImage: "paintpalette")
             }
@@ -721,7 +735,7 @@ private struct PresentationLanded: UIViewControllerRepresentable {
         var landed: @MainActor () -> Void
         private var link: CADisplayLink?
         private weak var shape: CALayer?
-        private var searches = 0
+        private var searchDeadline: CFTimeInterval = 0
         private var fallback: Task<Void, Never>?
 
         init(landed: @escaping @MainActor () -> Void) {
@@ -746,7 +760,9 @@ private struct PresentationLanded: UIViewControllerRepresentable {
                 let link = CADisplayLink(target: self, selector: #selector(follow))
                 link.add(to: .main, forMode: .common)
                 self.link = link
+                searchDeadline = 0
             }
+            fallback?.cancel()
             fallback = Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .seconds(1))
                 guard !Task.isCancelled else { return }
@@ -768,9 +784,9 @@ private struct PresentationLanded: UIViewControllerRepresentable {
             guard let window = view.window else { return }
             let full = window.layer.bounds.size
             if shape == nil {
-                // Looked for over the first few frames only, as the zoom gets going; not found, UIKit's end decides.
-                guard searches < 8 else { return }
-                searches += 1
+                // Looked for briefly as the zoom gets going; not found, UIKit's end decides.
+                if searchDeadline == 0 { searchDeadline = CACurrentMediaTime() + 0.35 }
+                guard CACurrentMediaTime() < searchDeadline else { return }
                 shape = Self.growing(in: window.layer, to: full)
             }
             guard let drawn = shape?.presentation()?.bounds.size else { return }
@@ -781,7 +797,9 @@ private struct PresentationLanded: UIViewControllerRepresentable {
 
         /// The layer whose size is being animated, now at least a third of the window but not yet all of it.
         private static func growing(in layer: CALayer, to full: CGSize) -> CALayer? {
-            if let keys = layer.animationKeys(), keys.contains(where: { $0.hasSuffix("bounds") }),
+            // The zoom animates a "match-bounds" key, and that layer's own bounds stay zero while it runs (iOS 27
+            // simulator): match the key's end, and don't ask for the model size to be full screen.
+            if let keys = layer.animationKeys(), keys.contains(where: { $0.hasSuffix("bounds") || $0.hasPrefix("bounds.size") }),
                let size = layer.presentation()?.bounds.size,
                size.width > full.width / 3, size.height > full.height / 3,
                size.width < full.width - 1.5 || size.height < full.height - 1.5 {

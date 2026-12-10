@@ -800,6 +800,22 @@ enum KubaiSymbols {
         "wifi": "k-wifi-blue",
         "xmark.circle": "k-circle-x-red"
     ]
+
+    /// A symbol's artwork in a colour of its own for the rows that ask for that tint; any other tint gets the one above.
+    /// Appearance & Tab Bar's rows (#5307): their artwork was grey, or indigo like Icon Style's on the same page.
+    static let tinted: [String: [Color: String]] = [
+        "arrow.down.right.and.arrow.up.left": [.yellow: "k-minimize-yellow"],
+        "arrow.up.arrow.down": [.teal: "k-arrow-up-down-teal"],
+        "camera.fill": [.green: "k-camera-green"],
+        "circle.dotted": [.indigo: "k-circle-indigo"],
+        "circle.lefthalf.filled": [.cyan: "k-moon-cyan"],
+        "dock.rectangle": [.mint: "k-panel-bottom-mint"],
+        "house.fill": [.green: "k-home-green"],
+        "lock.fill": [.blue: "k-lock-blue"],
+        "slider.horizontal.3": [.orange: "k-sliders-orange", .teal: "k-sliders-teal"]
+    ]
+
+    static func artwork(_ symbol: String, tint: Color) -> String? { tinted[symbol]?[tint] ?? settings[symbol] }
 }
 
 /// The tile that leads a row: its Kubai artwork where `KubaiSymbols` has one (grey when the row is off, a grey tint on
@@ -809,7 +825,7 @@ struct SettingsIcon: View {
     var tint: Color = .gray
     @AppStorage(IconStyle.key) private var style = IconStyle.kubai
     var body: some View {
-        if style == .kubai, let artwork = KubaiSymbols.settings[symbol] {
+        if style == .kubai, let artwork = KubaiSymbols.artwork(symbol, tint: tint) {
             Image(artwork).resizable().interpolation(.high).scaledToFit()
                 .frame(width: FormMetrics.icon * 1.12, height: FormMetrics.icon * 1.12)
                 .grayscale(tint == .gray && !artwork.hasSuffix("-gray") ? 1 : 0)
@@ -1259,6 +1275,10 @@ struct FormSettingsView: View {
                 .accessibilityIdentifier("settings.appearance")
                 .settingsAnchor(.appearance)
                 IconStylePicker()
+                // Which sites' scores a title shows (#5393): all of them until some are turned off.
+                FormLink(symbol: "star.circle.fill", tint: .yellow, title: L10n.text("Rating Sources")) { RatingSitesView() }
+                    .accessibilityIdentifier("settings.ratingSources")
+                    .settingsAnchor(.ratingSources)
                 Toggle(isOn: $showsMediaBadges) {
                     FormLabel(symbol: "4k.tv.fill", tint: .orange, title: L10n.text("Media Badges"), subtitle: MediaBadgeSetting.note)
                 }
@@ -1517,6 +1537,17 @@ struct FormSettingsView: View {
             }
             #else
             Section {
+                HStack(spacing: 14) {
+                    AppMark(size: FormMetrics.hero)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(L10n.text("Yingxia")).font(.title3.weight(.semibold))
+                        if let version { Text(version).font(.subheadline).foregroundStyle(.secondary) }
+                        Text(Brand.copyright).font(.caption).foregroundStyle(.tertiary)
+                    }
+                    .lineLimit(1)
+                }
+                .padding(.vertical, 6)
+                .accessibilityElement(children: .combine)
                 if updates.available.isEmpty, Updates.channel != .none {
                     LabeledContent {
                         Button { Task { await updates.check(manual: true) } } label: {
@@ -1718,20 +1749,10 @@ struct FormSettingsView: View {
             Text(L10n.text("General"))
         }
         #else
-        // The app leads, like the account card in Settings; a waiting release sits right under it.
-        Section {
-            HStack(spacing: 14) {
-                AppMark(size: FormMetrics.hero)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(L10n.text("Yingxia")).font(.title3.weight(.semibold))
-                    if let version { Text(version).font(.subheadline).foregroundStyle(.secondary) }
-                    Text(Brand.copyright).font(.caption).foregroundStyle(.tertiary)
-                }
-                .lineLimit(1)
-            }
-            .padding(.vertical, 6)
-            .accessibilityElement(children: .combine)
-            if let title = updates.availableTitle {
+        // As on iOS, the app's name and version sit in About at the bottom (#5511); only a waiting
+        // release leads here.
+        if let title = updates.availableTitle {
+            Section {
                 Button(action: updates.show) {
                     LabeledContent {
                         NewBadge()
@@ -1825,6 +1846,8 @@ private enum SettingsSearchTarget: Hashable, Sendable {
     case appearance
     case iconStyle
     case mediaBadges
+    /// Which sites' scores show (#5393), on the Appearance page.
+    case ratingSources
     case playback
     case playURL
     case editTabBar
@@ -1911,7 +1934,7 @@ private extension SettingsSearchTarget {
     var subpage: SettingsSubpage? {
         if case .playbackRow = self { return .playback }
         switch self {
-        case .appIcon, .colorTheme, .appearance, .iconStyle, .language, .mediaBadges, .launchPage, .editTabBar, .tabBarLabels, .collapseTabBar: return .appearanceTabs
+        case .appIcon, .colorTheme, .appearance, .iconStyle, .ratingSources, .language, .mediaBadges, .launchPage, .editTabBar, .tabBarLabels, .collapseTabBar: return .appearanceTabs
         case .followAlerts: return .watchNow
         case .subtitleTranslation: return .assistant
         default: return nil
@@ -1937,7 +1960,7 @@ enum SettingsRowAnchor {
     static func named(_ name: String) -> String? {
         let targets: [SettingsSearchTarget] = [
             .account, .feedback, .telegram, .sources, .profiles, .backup,
-            .iCloudSync, .trakt, .watchNow, .appIcon, .colorTheme, .appearance, .iconStyle, .mediaBadges, .playback, .playURL, .editTabBar, .launchPage, .backStaysInApp,
+            .iCloudSync, .trakt, .watchNow, .appIcon, .colorTheme, .appearance, .iconStyle, .mediaBadges, .ratingSources, .playback, .playURL, .editTabBar, .launchPage, .backStaysInApp,
             .tabBarLabels, .collapseTabBar, .language, .showDanmaku, .danmakuSettings, .bilibiliCast, .playOn,
             .showVideoInfo, .startSpeed, .videoQuality, .playerWindowSize, .skipIntroOutro, .subtitleStyle, .subtitleSources, .translationEngine, .sharperPicture,
             .smoothMotion, .sdrToHDR, .localCache, .jarRuntime, .diagnostics, .privacy, .errorReports, .tmdbLookup, .metadataProxy,
@@ -2242,6 +2265,9 @@ private extension FormSettingsView {
             keywords: ["icon", "icons", "kubai", "symbols", "sf symbols", "图标", "图标样式", "圖示", "アイコン", "아이콘"])
         add(.mediaBadges, title: L10n.text("Media Badges"), section: secGeneral,
             keywords: ["badge", "badges", "4k", "hdr", "dolby", "atmos", "徽章", "媒体徽章", "杜比", "バッジ", "배지"])
+        add(.ratingSources, title: L10n.text("Rating Sources"), section: secGeneral,
+            keywords: ["rating", "ratings", "score", "scores", "douban", "imdb", "tmdb", "trakt", "metacritic", "letterboxd",
+                       "评分", "评分来源", "豆瓣", "評分", "評価", "평점"])
 
         #if os(iOS)
         add(.playback, title: L10n.text("Playback"), section: secPlayback,
@@ -2708,7 +2734,7 @@ struct PlaybackSettingsView: View {
                     Text(L10n.text("Left")).tag(LockButtonSide.left)
                     Text(L10n.text("Right")).tag(LockButtonSide.right)
                 } label: {
-                    FormLabel(symbol: "lock.fill", tint: .gray, title: L10n.text("Lock Button"))
+                    FormLabel(symbol: "lock.fill", tint: .blue, title: L10n.text("Lock Button"))
                 }
                 .accessibilityIdentifier("settings.lockSide")
                 .settingsAnchor(.playbackRow("lockSide"))
@@ -2797,7 +2823,7 @@ struct PlaybackSettingsView: View {
                     .settingsAnchor(.playbackRow("buttonRotate"))
                 }
                 Toggle(isOn: $showsSaveFrameButton) {
-                    FormLabel(symbol: "camera.fill", tint: .gray, title: L10n.text("Save Frame"))
+                    FormLabel(symbol: "camera.fill", tint: .green, title: L10n.text("Save Frame"))
                 }
                 .settingsSwitch()
                 .accessibilityIdentifier("settings.button.saveFrame")
@@ -2922,11 +2948,15 @@ struct AppearanceSettingsView: View {
                     Text(L10n.text("Light")).tag("light")
                     Text(L10n.text("Dark")).tag("dark")
                 } label: {
-                    FormLabel(symbol: "circle.lefthalf.filled", tint: .gray, title: L10n.text("Appearance"))
+                    FormLabel(symbol: "circle.lefthalf.filled", tint: .cyan, title: L10n.text("Appearance"))
                 }
                 .accessibilityIdentifier("settings.appearance")
                 .settingsAnchor(.appearance)
                 IconStylePicker()
+                // Which sites' scores a title shows (#5393): all of them until some are turned off.
+                FormLink(symbol: "star.circle.fill", tint: .yellow, title: L10n.text("Rating Sources")) { RatingSitesView() }
+                    .accessibilityIdentifier("settings.ratingSources")
+                    .settingsAnchor(.ratingSources)
             }
             // iOS can't reopen an app itself: the change shows the next time Yingxia opens.
             SettingsGroup(footer: language == AppLanguage.launched ? nil : L10n.text("Close Yingxia and open it again to use the new language.")) {
@@ -2952,7 +2982,7 @@ struct AppearanceSettingsView: View {
                 Picker(selection: Binding(get: { store.launchSection ?? .home }, set: { store.launchSection = $0 })) {
                     ForEach(AppSection.launchChoices.filter { !store.hiddenSections.contains($0) }) { Text($0.title).tag($0) }
                 } label: {
-                    FormLabel(symbol: "house.fill", tint: .gray, title: L10n.text("Launch Page"))
+                    FormLabel(symbol: "house.fill", tint: .green, title: L10n.text("Launch Page"))
                 }
                 .accessibilityIdentifier("settings.launchPage")
                 .settingsAnchor(.launchPage)
@@ -2960,13 +2990,13 @@ struct AppearanceSettingsView: View {
             SettingsGroup {
                 EditTabBarRow().settingsAnchor(.editTabBar)
                 Toggle(isOn: $showsTabLabels) {
-                    FormLabel(symbol: "dock.rectangle", tint: .gray, title: L10n.text("Tab Bar Labels"))
+                    FormLabel(symbol: "dock.rectangle", tint: .mint, title: L10n.text("Tab Bar Labels"))
                 }
                 .settingsSwitch()
                 .settingsAnchor(.tabBarLabels)
                 if #available(iOS 26, *) {
                     Toggle(isOn: $collapsesTabBar) {
-                        FormLabel(symbol: "arrow.down.right.and.arrow.up.left", tint: .gray, title: L10n.text("Collapse Tab Bar When Scrolling"))
+                        FormLabel(symbol: "arrow.down.right.and.arrow.up.left", tint: .yellow, title: L10n.text("Collapse Tab Bar When Scrolling"))
                     }
                     .settingsSwitch()
                     .accessibilityIdentifier("settings.collapseTabBar")
@@ -2977,6 +3007,7 @@ struct AppearanceSettingsView: View {
     }
 }
 #endif
+
 
 /// The two switches that send something off the device, each with what it sends.
 struct PrivacySettingsView: View {
@@ -3091,6 +3122,31 @@ struct AddSubscriptionSheet: View {
         Task {
             await store.importSubscription()
             if store.importError == nil { dismiss() }
+        }
+    }
+}
+#endif
+
+#if !os(tvOS)
+/// Settings › Appearance › Rating Sources (#5393): the sites a title's page and the posters behind it take scores
+/// from. Every site the app knows is on until the viewer turns it off, so a new one arrives on.
+struct RatingSitesView: View {
+    @State private var hidden = RatingSites.hidden()
+    var body: some View {
+        SettingsPage(title: L10n.text("Rating Sources"), symbol: "star.circle.fill") {
+            SettingsGroup(footer: L10n.text("Scores from the sites left on, in this order. Turning one off leaves the others as they are.")) {
+                ForEach(RatingSites.Kind.allCases) { kind in
+                    Toggle(isOn: Binding(get: { !hidden.contains(kind.rawValue) },
+                                         set: { on in
+                                             if on { hidden.remove(kind.rawValue) } else { hidden.insert(kind.rawValue) }
+                                             RatingSites.save(hidden)
+                                         })) {
+                        FormLabel(symbol: "star.fill", tint: kind.tint, title: kind.title)
+                    }
+                    .settingsSwitch()
+                    .accessibilityIdentifier("settings.ratingSite.\(kind.rawValue)")
+                }
+            }
         }
     }
 }
@@ -4229,6 +4285,8 @@ struct TVSettingsField: View {
     var secret = false
     /// What the row shows while there is no text.
     var emptyValue: String? = nil
+    /// An example in the empty text field while typing; the title when nil.
+    var placeholder: String? = nil
     @State private var editing = false
     @State private var draft = ""
     @State private var cancelled = false
@@ -4241,7 +4299,7 @@ struct TVSettingsField: View {
             if secret {
                 SecureField(title, text: $draft)
             } else {
-                TextField(title, text: $draft)
+                TextField(placeholder ?? title, text: $draft)
                     .autocorrectionDisabled(!prose)
                     .textInputAutocapitalization(prose ? .sentences : .never).keyboardType(prose ? .default : .URL)
             }
@@ -4457,8 +4515,6 @@ private struct TVPlayURLPage: View {
     static let shown = 20
     /// Rows shown on Apple TV before the reader asks for the rest.
     static let collapsed = 3
-    /// Grid cards shown on iOS and macOS before the reader expands the section: six, two full rows of a phone's three.
-    static let gridPreview = 6
     private(set) var people: [Contributor]
     private var checking = false
     private let defaults: UserDefaults
@@ -4506,6 +4562,19 @@ private struct ContributorAvatar: View {
     }
 }
 
+#if !os(tvOS)
+/// The Contributors and Supporters grids (#5371): cards at least 96 pt wide, 12 pt apart, as many across as fit.
+/// Collapsed, they show two full rows of however many fit, so no window width leaves one card alone on a row
+/// (a Mac window fits five or six; a phone three).
+enum AckGrid {
+    static let minimum: CGFloat = 96, spacing: CGFloat = 12
+    static let columns = [GridItem(.adaptive(minimum: minimum), spacing: spacing)]
+    /// The columns an adaptive grid of this width lays out.
+    static func across(_ width: CGFloat) -> Int { max(1, Int((width + spacing) / (minimum + spacing))) }
+    static func preview(_ across: Int) -> Int { across * 2 }
+}
+#endif
+
 #if os(tvOS)
 /// Everyone with commits in the last 30 days, most first. Apple TV can't open their GitHub pages, so the rows only show them.
 struct ContributorsSection: View {
@@ -4537,6 +4606,8 @@ struct ContributorsSection: View {
 /// Everyone with commits in the last 30 days, most first; a row opens the person's GitHub page.
 struct ContributorsSection: View {
     @State private var expanded = false
+    /// Cards across the grid at its current width (#5371).
+    @State private var across = 3
     private var list: ContributorList { .shared }
 
     var body: some View {
@@ -4544,11 +4615,11 @@ struct ContributorsSection: View {
             Section {
                 SettingsCardContainer {
                     let visible = Array(
-                        list.people.prefix(expanded ? ContributorList.shown : ContributorList.gridPreview)
+                        list.people.prefix(expanded ? ContributorList.shown : AckGrid.preview(across))
                     )
                     VStack(spacing: 0) {
                         LazyVGrid(
-                            columns: [GridItem(.adaptive(minimum: 96), spacing: 12)],
+                            columns: AckGrid.columns,
                             spacing: 16
                         ) {
                             ForEach(visible) { person in
@@ -4564,9 +4635,10 @@ struct ContributorsSection: View {
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
+                        .onGeometryChange(for: Int.self) { AckGrid.across($0.size.width) } action: { across = $0 }
                         .padding(8)
 
-                        if list.people.count > ContributorList.gridPreview {
+                        if list.people.count > AckGrid.preview(across) {
                             Divider().padding(.horizontal, 16)
                             Button { expanded.toggle() } label: {
                                 HStack {
@@ -4620,8 +4692,6 @@ struct ContributorsSection: View {
     static let shown = 20
     /// Rows shown on Apple TV before the reader asks for the rest.
     static let collapsed = 3
-    /// Grid cards shown on iOS and macOS before the reader expands the section: six, two full rows of a phone's three.
-    static let gridPreview = 6
     private(set) var people: [Supporter]
     private var checking = false
     private let defaults: UserDefaults
@@ -4700,6 +4770,8 @@ struct SupportersSection: View {
 /// The last people to buy Pro, newest first. Names only: the user asked for no dates.
 struct SupportersSection: View {
     @State private var expanded = false
+    /// Cards across the grid at its current width (#5371).
+    @State private var across = 3
     private var list: SupporterList { .shared }
 
     var body: some View {
@@ -4707,11 +4779,11 @@ struct SupportersSection: View {
             Section {
                 SettingsCardContainer {
                     let visible = Array(
-                        list.people.prefix(expanded ? SupporterList.shown : SupporterList.gridPreview)
+                        list.people.prefix(expanded ? SupporterList.shown : AckGrid.preview(across))
                     )
                     VStack(spacing: 0) {
                         LazyVGrid(
-                            columns: [GridItem(.adaptive(minimum: 96), spacing: 12)],
+                            columns: AckGrid.columns,
                             spacing: 16
                         ) {
                             ForEach(visible) { person in
@@ -4719,9 +4791,10 @@ struct SupportersSection: View {
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
+                        .onGeometryChange(for: Int.self) { AckGrid.across($0.size.width) } action: { across = $0 }
                         .padding(8)
 
-                        if list.people.count > SupporterList.gridPreview {
+                        if list.people.count > AckGrid.preview(across) {
                             Divider().padding(.horizontal, 16)
                             Button { expanded.toggle() } label: {
                                 HStack {
