@@ -1247,9 +1247,13 @@ def free_app_icons() -> bool:
 # MemberTag moves out first — Settings still tags its rows with it — and the QA
 # branches that opened the deleted pages go with them. AccountStore stays: its
 # proAvailable/isPro still gate the music player skins, which are not part of this.
+# MemberCard.swift stays too (the 1.8.46 sync): upstream's new Audience views
+# (App/AudienceViews.swift, App/AudienceProfileView.swift) need the MemberCard and
+# AccountAvatar in it, display-only — the Account page that showed the card is
+# still deleted, and no entry point reaches MemberCard directly. Deleting the file
+# broke build #123 (cannot find 'MemberCard' / 'AccountAvatar' in scope).
 PRO_VIEW_FILES = (
     "App/AccountView.swift",
-    "App/MemberCard.swift",
     "App/ProTestFlightView.swift",
     "App/PointsGuideView.swift",
     "App/FeedbackView.swift",
