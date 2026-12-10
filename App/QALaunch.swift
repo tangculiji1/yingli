@@ -94,9 +94,12 @@ enum QALaunch {
                 || UserDefaults.standard.string(forKey: "qaDownload") != nil
                 || UserDefaults.standard.string(forKey: "qaPlayLive") != nil
                 || UserDefaults.standard.string(forKey: "qaPlayURL") != nil
+                || UserDefaults.standard.string(forKey: "qaReplayLive") != nil
                 || UserDefaults.standard.string(forKey: "qaPlayChannel") != nil else { return }
         if UserDefaults.standard.bool(forKey: "qaResetHistory") { store.playbackHistory.clear() }
         #if os(macOS)
+        // `-qaAppearance dark|light`: the app in that appearance whatever the Mac's, for screenshots of both.
+        if let look = UserDefaults.standard.string(forKey: "qaAppearance") { NSApp.appearance = NSAppearance(named: look == "dark" ? .darkAqua : .aqua) }
         // `-qaWindowSnapshot <png> [-qaWindowSize 1230x830] [-qaSnapshotDelay 20]`: draws the main window into a PNG
         // itself, for a Mac with no display or no screen-recording permission.
         if let path = UserDefaults.standard.string(forKey: "qaWindowSnapshot") {
@@ -275,6 +278,20 @@ enum QALaunch {
                 ?? UserDefaults.standard.string(forKey: "qaPlayHeaders").flatMap { try? JSONDecoder().decode([String: String].self, from: Data($0.utf8)) } ?? [:]
             store.playing = Channel(name: url.lastPathComponent, group: "QA", url: url, headers: headers, resumePosition: resume > 0 ? resume : nil, subtitles: subtitles)
         }
+        // `-qaReplayLive <address> -qaReplaySource <catchup-source> -qaReplayStart <epoch> [-qaReplayLength <seconds>]`
+        // plays a catch-up programme of a channel declared `catchup="append"`, as picking it in the guide does.
+        if let address = UserDefaults.standard.string(forKey: "qaReplayLive"),
+           let source = UserDefaults.standard.string(forKey: "qaReplaySource") {
+            let start = Date(timeIntervalSince1970: UserDefaults.standard.double(forKey: "qaReplayStart"))
+            let length = max(60, UserDefaults.standard.double(forKey: "qaReplayLength"))
+            let list = "#EXTM3U\n#EXTINF:-1 catchup=\"append\" catchup-source=\"\(source)\",QA Replay\n\(address)"
+            if let live = try? Playlist.parse(list, origin: nil).first,
+               let replay = ProgramCatchup.replay(live, programme: Programme(title: "QA Programme", start: start, end: start.addingTimeInterval(length))) {
+                store.playing = replay
+            } else {
+                Diagnostics.shared.record(.warning, "qa", "replay not started: no catch-up address for \(address)")
+            }
+        }
         // `-qaLiveCheck 1` loads every live playlist of the subscription, as the Live tab does, and logs each result.
         if UserDefaults.standard.bool(forKey: "qaLiveCheck") {
             for source in store.liveSources where !source.isBuiltIn {
@@ -295,7 +312,7 @@ enum QALaunch {
                 let channels = playlist.channels
                 let guide = LiveGuide(addresses: LiveGuide.addresses(for: source, playlist: playlist.guide, in: store),
                                       context: GuideRequestContext(sourceID: source.id, origin: source.url, headers: source.headers))
-                if let guide { Task { await guide.load(channels) } }
+                guide?.load(channels)
                 if channels.indices.contains(index) {
                     store.watch(channels[index], in: LiveLineup(title: source.name, channels: channels), guide: guide)
                 }
@@ -456,6 +473,13 @@ enum QALaunch {
         } else if section == self.section, page == "plex-link" {
             // Nor does adding a Plex server with a link code: `-qaPage plex-link -qaPlexTV <local plex.tv>`.
             QASheet { AListServerForm(server: AListServer(name: "", address: ""), saved: {}, linking: true) }
+        } else if section == self.section, page == "music-sound" {
+            // Music Settings › Sound: `-qaSection settings -qaPage music-sound [-qaSound '<json>']`.
+            #if os(iOS)
+            MusicSoundForm().navigationTitle(L10n.text("Sound")).navigationBarTitleDisplayMode(.inline)
+            #else
+            MusicSoundView()
+            #endif
         } else if section == self.section, page == "loading-animation" {
             // Settings › Playback › Loading Animation.
             LoadingAnimationSettingsView()
@@ -705,7 +729,7 @@ enum QALaunch {
         guard section == self.section, let page else { return false }
         if page.hasPrefix("backup") || page.hasPrefix("subscriptions-") { return true }
         if page.hasPrefix("downloads-show:") { return true }
-        return ["site", "setting", "detail", "open-detail", "channels", "runtime", "subscription", "novel-list", "arrange-subscriptions", "logs", "feedback", "telegram", "cache", "playback", "loading-animation", "privacy", "app-lock", "licenses", "app-icon", "color-theme", "appearance", "profiles", "account", "account-feedback", "pro-testflight", "points", "trakt", "cloud-login", "cloud-accounts", "subtitle-style", "tag-style", "danmaku-style", "danmaku-server", "book-sources", "drive-sign-in", "bilibili-account", "douyin-account", "douyin-login", "douyin-handoff", "bilibili-live", "live", "danmaku-list", "danmaku-settings", "danmaku-panel", "web-sign-in", "plugin-sign-in", "catpaw-sign-in", "config-center", "folder", "files-title", "alist-add", "plex-link", "up", "comments", "chapters", "live-plugins", "live-plugin", "live-plugin-sign-in", "live-plugin-qr", "lan-add", "add-source", "watchnow-edit"].contains(page.split(separator: ":").first.map(String.init) ?? "")
+        return ["site", "setting", "detail", "open-detail", "channels", "runtime", "subscription", "novel-list", "arrange-subscriptions", "logs", "feedback", "telegram", "cache", "playback", "loading-animation", "music-sound", "privacy", "app-lock", "licenses", "app-icon", "color-theme", "appearance", "profiles", "account", "account-feedback", "pro-testflight", "points", "trakt", "cloud-login", "cloud-accounts", "subtitle-style", "tag-style", "danmaku-style", "danmaku-server", "book-sources", "drive-sign-in", "bilibili-account", "douyin-account", "douyin-login", "douyin-handoff", "bilibili-live", "live", "danmaku-list", "danmaku-settings", "danmaku-panel", "web-sign-in", "plugin-sign-in", "catpaw-sign-in", "config-center", "folder", "files-title", "alist-add", "plex-link", "up", "comments", "chapters", "live-plugins", "live-plugin", "live-plugin-sign-in", "live-plugin-qr", "lan-add", "add-source", "watchnow-edit"].contains(page.split(separator: ":").first.map(String.init) ?? "")
     }
 }
 

@@ -1,6 +1,238 @@
 {
   "releases": [
     {
+      "version": "1.8.46",
+      "build": 85,
+      "date": "2026-12-09",
+      "links": {
+        "macos": "https://download.getmegaportal.com/yingxia/1.8.46/Yingxia-1.8.46-macos-arm64.dmg",
+        "macos-x86_64": "https://download.getmegaportal.com/yingxia/1.8.46/Yingxia-1.8.46-macos-x86_64.dmg",
+        "ios": "https://yingxia.getmegaportal.com/#install-ios",
+        "tvos": "https://yingxia.getmegaportal.com/#install-tv"
+      },
+      "features": [
+        {
+          "symbol": "server.rack",
+          "title": {
+            "en": "Your Own Music Servers",
+            "zh-Hans": "你自己的音乐服务器",
+            "zh-Hant": "你自己的音樂伺服器",
+            "ja": "自分の音楽サーバー",
+            "ko": "나만의 음악 서버"
+          },
+          "detail": {
+            "en": "Music can now come from your own Subsonic servers (Navidrome, Airsonic, gonic, LMS, Ampache and more) and from folders on your device. Add as many servers as you like in Music Settings.",
+            "zh-Hans": "音乐现在可以来自你自己的 Subsonic 服务器（Navidrome、Airsonic、gonic、LMS、Ampache 等）以及设备上的文件夹。可在“音乐”设置中添加任意多个服务器。",
+            "zh-Hant": "音樂現在可以來自你自己的 Subsonic 伺服器（Navidrome、Airsonic、gonic、LMS、Ampache 等）以及裝置上的資料夾。可在「音樂」設定中加入任意多個伺服器。",
+            "ja": "音楽は、自分の Subsonic サーバー（Navidrome、Airsonic、gonic、LMS、Ampache など）や端末内のフォルダからも再生できます。サーバーは音楽の設定でいくつでも追加できます。",
+            "ko": "이제 직접 운영하는 Subsonic 서버(Navidrome, Airsonic, gonic, LMS, Ampache 등)와 기기의 폴더에서도 음악을 재생할 수 있습니다. 서버는 음악 설정에서 원하는 만큼 추가할 수 있습니다."
+          },
+          "platforms": [
+            "macos",
+            "ios"
+          ]
+        },
+        {
+          "symbol": "slider.vertical.3",
+          "title": {
+            "en": "Equalizer and Sound Effects",
+            "zh-Hans": "均衡器与音效",
+            "zh-Hant": "等化器與音效",
+            "ja": "イコライザとサウンドエフェクト",
+            "ko": "이퀄라이저와 사운드 효과"
+          },
+          "detail": {
+            "en": "Music has a 10-band equalizer with presets, four sound effects, volume leveling and crossfade, plus a quality picker in Now Playing. Everything is off until you turn it on, and then songs play exactly as before.",
+            "zh-Hans": "音乐新增 10 段均衡器（含预设）、四种音效、音量平衡和淡入淡出，“正在播放”中还有音质选择。所有选项默认关闭，不开启时歌曲播放和以前完全一样。",
+            "zh-Hant": "音樂新增 10 段等化器（含預設）、四種音效、音量平衡和淡入淡出，「正在播放」中還有音質選擇。所有選項預設關閉，不開啟時歌曲播放和以前完全一樣。",
+            "ja": "ミュージックに、プリセット付きの 10 バンドイコライザ、4 種類のサウンドエフェクト、音量の平均化、クロスフェードが加わり、「再生中」で音質も選べます。すべて初期設定ではオフで、オフのときは今までどおりに再生されます。",
+            "ko": "음악에 프리셋이 있는 10밴드 이퀄라이저, 사운드 효과 4종, 음량 평준화, 크로스페이드가 추가되었고, '지금 재생 중'에서 음질도 고를 수 있습니다. 모두 기본값은 꺼짐이며, 꺼 두면 이전과 똑같이 재생됩니다."
+          },
+          "platforms": [
+            "macos",
+            "ios"
+          ]
+        },
+        {
+          "symbol": "music.note.list",
+          "title": {
+            "en": "Playlists and Lyrics",
+            "zh-Hans": "歌单与歌词",
+            "zh-Hant": "歌單與歌詞",
+            "ja": "プレイリストと歌詞",
+            "ko": "플레이리스트와 가사"
+          },
+          "detail": {
+            "en": "Import a playlist by pasting its share link from another music app. Name a playlist when you create it, select several songs at once, and see the artists you like. Lyrics get new looks, a next line, floating lyrics, and an optional lyrics server of your own. iCloud now syncs your playlists.",
+            "zh-Hans": "粘贴其他音乐 App 的歌单分享链接即可导入歌单。新建歌单时先输入名称，可一次选择多首歌曲，也能看到你喜欢的歌手。歌词有了新的样式、下一句提示、悬浮歌词，还可使用你自己的歌词服务器。iCloud 现在会同步你的歌单。",
+            "zh-Hant": "貼上其他音樂 App 的歌單分享連結即可匯入歌單。新建歌單時先輸入名稱，可一次選擇多首歌曲，也能看到你喜歡的歌手。歌詞有了新的樣式、下一句提示、懸浮歌詞，還可使用你自己的歌詞伺服器。iCloud 現在會同步你的歌單。",
+            "ja": "他の音楽アプリの共有リンクを貼り付けてプレイリストを読み込めます。プレイリストは作成時に名前を付けられ、複数の曲をまとめて選べ、お気に入りのアーティストも見られます。歌詞には新しい表示、次の行、フローティング歌詞、自分の歌詞サーバーが加わりました。iCloud でプレイリストも同期されます。",
+            "ko": "다른 음악 앱의 공유 링크를 붙여 넣어 플레이리스트를 가져올 수 있습니다. 플레이리스트는 만들 때 이름을 정하고, 여러 곡을 한 번에 선택하며, 좋아하는 아티스트를 볼 수 있습니다. 가사에 새 모양, 다음 줄, 플로팅 가사, 직접 운영하는 가사 서버 옵션이 생겼습니다. iCloud가 플레이리스트도 동기화합니다."
+          },
+          "platforms": [
+            "macos",
+            "ios"
+          ]
+        },
+        {
+          "symbol": "opticaldisc",
+          "title": {
+            "en": "Walnut and Graphite Record Players",
+            "zh-Hans": "胡桃木与石墨唱机",
+            "zh-Hant": "胡桃木與石墨唱機",
+            "ja": "ウォルナットとグラファイトのレコードプレーヤー",
+            "ko": "월넛과 그래파이트 레코드 플레이어"
+          },
+          "detail": {
+            "en": "The Turntable player style now has three record players: Classic, Walnut (dark oiled wood, the new default) and Graphite (satin metal). Pick one in the player. On Apple TV, the Record Player menu sits right after Lyrics.",
+            "zh-Hans": "“唱片机”播放器样式现在有三台唱机：经典、胡桃木（深色油木，新的默认）和石墨（缎面金属）。在播放器中选择即可。在 Apple TV 上，“唱机”菜单就在“歌词”后面。",
+            "zh-Hant": "「唱片機」播放器樣式現在有三台唱機：經典、胡桃木（深色油木，新的預設）和石墨（緞面金屬）。在播放器中選擇即可。在 Apple TV 上，「唱機」選單就在「歌詞」後面。",
+            "ja": "「ターンテーブル」スタイルのレコードプレーヤーが、クラシック、ウォルナット（濃い色のオイル仕上げの木、新しい初期設定）、グラファイト（サテン仕上げの金属）の 3 種類になりました。プレーヤーで選べます。Apple TV では「レコードプレーヤー」メニューが「歌詞」の次に並びます。",
+            "ko": "'턴테이블' 스타일에 클래식, 월넛(짙은 오일 마감 원목, 새 기본값), 그래파이트(새틴 금속)의 레코드 플레이어 3종이 생겼습니다. 플레이어에서 고를 수 있습니다. Apple TV에서는 '레코드 플레이어' 메뉴가 '가사' 바로 다음에 있습니다."
+          }
+        },
+        {
+          "symbol": "wrench.and.screwdriver",
+          "title": {
+            "en": "Other Fixes",
+            "zh-Hans": "其他修复",
+            "zh-Hant": "其他修正",
+            "ja": "その他の修正",
+            "ko": "기타 수정"
+          },
+          "detail": {
+            "en": "Opening a source's home page or a poster grid no longer closes the app on iOS 17. Checking many sources no longer runs plugin runtimes out of memory, and a plugin whose own local server stopped while the app was suspended is restarted. Replays seek to the last segment correctly. The Bilibili description has its More button at the end of the text.",
+            "zh-Hans": "修复在 iOS 17 上打开点播源首页或海报网格时 App 闭退的问题。检查大量源时插件运行环境不再耗尽内存，应用挂起期间自己的本地服务停止的插件会被重新启动。回看时拖到最后一段可正确定位。哔哩哔哩简介的“更多”按钮移到文字末尾。",
+            "zh-Hant": "修正在 iOS 17 上開啟來源首頁或海報格狀列表時 App 閃退的問題。檢查大量來源時外掛執行環境不再耗盡記憶體，App 暫停期間自己的本機服務停止的外掛會被重新啟動。回看時拖到最後一段可正確定位。嗶哩嗶哩簡介的「更多」按鈕移到文字末尾。",
+            "ja": "iOS 17 でソースのホームやポスター一覧を開くとアプリが終了する問題を修正しました。多数のソースを確認してもプラグインの実行環境がメモリ不足にならず、アプリの一時停止中に自前のローカルサーバーが止まったプラグインは再起動されます。見逃し配信で最後のセグメントへ正しくシークできます。Bilibili の説明文では「もっと見る」が文末に付きます。",
+            "ko": "iOS 17에서 소스 홈이나 포스터 목록을 열 때 앱이 종료되던 문제를 고쳤습니다. 많은 소스를 확인해도 플러그인 런타임의 메모리가 바닥나지 않고, 앱이 일시 중지된 동안 자체 로컬 서버가 멈춘 플러그인은 다시 시작됩니다. 다시 보기에서 마지막 구간으로 정확히 이동합니다. Bilibili 설명의 '더 보기' 버튼이 글 끝으로 옮겨졌습니다."
+          }
+        }
+      ]
+    },
+    {
+      "version": "1.8.45",
+      "build": 84,
+      "date": "2026-12-09",
+      "links": {
+        "macos": "https://download.getmegaportal.com/yingxia/1.8.45/Yingxia-1.8.45-macos-arm64.dmg",
+        "macos-x86_64": "https://download.getmegaportal.com/yingxia/1.8.45/Yingxia-1.8.45-macos-x86_64.dmg",
+        "ios": "https://yingxia.getmegaportal.com/#install-ios",
+        "tvos": "https://yingxia.getmegaportal.com/#install-tv"
+      },
+      "features": [
+        {
+          "symbol": "hifispeaker.2",
+          "title": {
+            "en": "Lossless Sound Stays Lossless",
+            "zh-Hans": "无损音轨保持无损",
+            "zh-Hant": "無損音軌保持無損",
+            "ja": "ロスレス音声はロスレスのまま",
+            "ko": "무손실 사운드를 그대로"
+          },
+          "detail": {
+            "en": "Dolby TrueHD and DTS-HD Master Audio 7.1 tracks now play as lossless FLAC 7.1 instead of being turned into a lossy format.",
+            "zh-Hans": "Dolby TrueHD 和 DTS-HD Master Audio 7.1 音轨现在以无损的 FLAC 7.1 播放，不再转成有损格式。",
+            "zh-Hant": "Dolby TrueHD 和 DTS-HD Master Audio 7.1 音軌現在以無損的 FLAC 7.1 播放，不再轉成有損格式。",
+            "ja": "Dolby TrueHD と DTS-HD Master Audio 7.1 の音声は、非可逆形式に変換されず、ロスレスの FLAC 7.1 で再生されます。",
+            "ko": "Dolby TrueHD와 DTS-HD Master Audio 7.1 트랙을 손실 형식으로 바꾸지 않고 무손실 FLAC 7.1로 재생합니다."
+          }
+        },
+        {
+          "symbol": "play.rectangle",
+          "title": {
+            "en": "A Tidier Watch Now",
+            "zh-Hans": "更整洁的“现在观看”",
+            "zh-Hant": "更整潔的「立即觀看」",
+            "ja": "すっきりした「今すぐ観る」",
+            "ko": "더 깔끔해진 '지금 보기'"
+          },
+          "detail": {
+            "en": "A wide cover at the top of Watch Now is shown whole, clear of the status bar, and fades softly at its top and bottom. The Resume button shows how far you are as a small ring. Touch and hold a title at the top to take it out of Up Next.",
+            "zh-Hans": "“现在观看”顶部的横向封面现在完整显示，不被状态栏遮挡，上下边缘柔和淡出。“继续”按钮用一个小圆环显示观看进度。长按顶部的作品，可将它从“待播清单”中移除。",
+            "zh-Hant": "「立即觀看」頂部的橫向封面現在完整顯示，不被狀態列遮擋，上下邊緣柔和淡出。「繼續」按鈕用一個小圓環顯示觀看進度。長按頂部的作品，可將它從「待播清單」中移除。",
+            "ja": "「今すぐ観る」上部の横長のカバーは、ステータスバーに隠れず全体が表示され、上下がやわらかくフェードします。「再開」ボタンは小さなリングで進み具合を示します。上部の作品を長押しすると「次に再生」から外せます。",
+            "ko": "'지금 보기' 상단의 가로형 커버가 상태 막대에 가리지 않고 전체로 표시되며 위아래가 부드럽게 흐려집니다. '재개' 버튼은 작은 링으로 진행 정도를 보여 줍니다. 상단의 작품을 길게 누르면 '다음 재생'에서 뺄 수 있습니다."
+          },
+          "platforms": [
+            "ios"
+          ]
+        },
+        {
+          "symbol": "book",
+          "title": {
+            "en": "Novel Reader",
+            "zh-Hans": "小说阅读器",
+            "zh-Hant": "小說閱讀器",
+            "ja": "小説リーダー",
+            "ko": "소설 리더"
+          },
+          "detail": {
+            "en": "Read in a font of your own: add a font file from the font row, and tap it again to change or remove it. The speed button is named, the Contents switch follows the page's colours, and on Mac the top bar stays below the title bar.",
+            "zh-Hans": "用你自己的字体阅读：在字体一行中添加字体文件，再点一次可更换或移除。速度按钮有了文字标注，目录的切换开关跟随页面颜色，在 Mac 上顶部栏不再被标题栏遮住。",
+            "zh-Hant": "用你自己的字體閱讀：在字體一列中加入字體檔，再點一次可更換或移除。速度按鈕有了文字標示，目錄的切換開關跟隨頁面顏色，在 Mac 上頂部列不再被標題列遮住。",
+            "ja": "好きなフォントで読めます。フォントの行からフォントファイルを追加し、もう一度タップすると変更や削除ができます。速度ボタンに名前が付き、目次の切り替えはページの色に合い、Mac では上部バーがタイトルバーに隠れません。",
+            "ko": "원하는 글꼴로 읽을 수 있습니다. 글꼴 줄에서 글꼴 파일을 추가하고, 다시 탭하면 바꾸거나 지울 수 있습니다. 속도 버튼에 이름이 붙었고, 목차 전환은 페이지 색을 따르며, Mac에서는 상단 막대가 제목 막대에 가리지 않습니다."
+          }
+        },
+        {
+          "symbol": "music.note",
+          "title": {
+            "en": "Music",
+            "zh-Hans": "音乐",
+            "zh-Hant": "音樂",
+            "ja": "ミュージック",
+            "ko": "음악"
+          },
+          "detail": {
+            "en": "A new setting, Lyrics in Now Playing, shows the line being sung. Word-by-word lyrics from catalogs are fixed and more songs find them online. Shuffle is remembered. The Assistant can make playlists of your own and fill them.",
+            "zh-Hans": "新增“在“正在播放”中显示歌词”设置，显示正在唱的那一句。修复了曲库的逐字歌词，更多歌曲能在网上找到逐字歌词。“随机播放”会被记住。“助手”可以为你新建歌单并往里面添加歌曲。",
+            "zh-Hant": "新增「在「正在播放」中顯示歌詞」設定，顯示正在唱的那一句。修正了曲庫的逐字歌詞，更多歌曲能在網路上找到逐字歌詞。「隨機播放」會被記住。「助理」可以為你新建歌單並往裡面加入歌曲。",
+            "ja": "新しい設定「「再生中」に歌詞を表示」で、歌われている行を表示できます。カタログの単語ごとの歌詞を修正し、オンラインで見つかる曲も増えました。「シャッフル」は記憶されます。「アシスタント」がプレイリストを作って曲を追加できます。",
+            "ko": "새 설정 '지금 재생 중에 가사 표시'로 부르는 줄을 볼 수 있습니다. 카탈로그의 단어별 가사를 고쳤고, 더 많은 곡이 온라인에서 가사를 찾습니다. '셔플'이 기억됩니다. '어시스턴트'가 플레이리스트를 만들고 곡을 채울 수 있습니다."
+          },
+          "platforms": [
+            "macos",
+            "ios"
+          ]
+        },
+        {
+          "symbol": "play.circle",
+          "title": {
+            "en": "Player",
+            "zh-Hans": "播放器",
+            "zh-Hant": "播放器",
+            "ja": "プレーヤー",
+            "ko": "플레이어"
+          },
+          "detail": {
+            "en": "Switching sources resumes the same episode where you were. The Picture Size shortcut is there in upright full screen too, the speed menu opens on the speed that is playing, and the episode pages stay in view while the grid scrolls. Replays seek correctly, and a failing source is no longer asked for the next episode every few seconds.",
+            "zh-Hans": "换源后会从原来的进度继续播放同一集。竖屏全屏时也有“画面尺寸”快捷按钮，倍速菜单打开时停在当前倍速，选集网格滚动时分页标签始终可见。回看时拖动进度正常，出错的源不会再每隔几秒被请求下一集。",
+            "zh-Hant": "換來源後會從原來的進度繼續播放同一集。直向全螢幕時也有「畫面尺寸」捷徑按鈕，倍速選單打開時停在目前倍速，選集格狀列表捲動時分頁標籤始終可見。回看時拖動進度正常，出錯的來源不會再每隔幾秒被要求下一集。",
+            "ja": "ソースを切り替えても、同じエピソードを続きから再生します。縦向きのフルスクリーンにも「画面サイズ」ボタンがあり、速度メニューは再生中の速度の位置で開き、エピソード一覧をスクロールしてもページのタブが見えたままです。見逃し配信のシークが正しくなり、失敗するソースに数秒ごとに次のエピソードを問い合わせなくなりました。",
+            "ko": "소스를 바꿔도 같은 에피소드를 보던 위치에서 이어서 재생합니다. 세로 전체 화면에도 '화면 크기' 버튼이 있고, 속도 메뉴는 재생 중인 속도에서 열리며, 에피소드 목록을 스크롤해도 페이지 탭이 계속 보입니다. 다시 보기의 탐색이 정확해졌고, 실패하는 소스에 몇 초마다 다음 에피소드를 요청하지 않습니다."
+          }
+        },
+        {
+          "symbol": "wrench.and.screwdriver",
+          "title": {
+            "en": "Other Fixes",
+            "zh-Hans": "其他修复",
+            "zh-Hant": "其他修正",
+            "ja": "その他の修正",
+            "ko": "기타 수정"
+          },
+          "detail": {
+            "en": "Poster titles take one line when they fit and line up across a row. The Sources page stays where you scrolled to. Search hides sources that answered with nothing. A cloud folder's details list every subfolder. A cached disc image keeps its .iso name. iCloud sync carries a config's supporting script. The TV programme guide loads more reliably.",
+            "zh-Hans": "海报标题能放下时只占一行，同一排的文字互相对齐。“点播源”页面会停在你滚动到的位置。搜索时隐藏没有结果的源。云盘文件夹的详情会列出所有子文件夹。缓存的光盘映像保留 .iso 文件名。iCloud 同步会带上配置所需的脚本。电视节目单加载更可靠。",
+            "zh-Hant": "海報標題能放下時只佔一行，同一排的文字互相對齊。「隨選來源」頁面會停在你捲動到的位置。搜尋時隱藏沒有結果的來源。雲端硬碟資料夾的詳細資訊會列出所有子資料夾。快取的光碟映像保留 .iso 檔名。iCloud 同步會帶上設定所需的腳本。電視節目表載入更可靠。",
+            "ja": "ポスターのタイトルは収まるときは 1 行で、同じ列の文字がそろいます。「配信ソース」ページはスクロールした位置を保ちます。検索では結果のないソースを隠します。クラウドのフォルダの詳細にすべてのサブフォルダが並びます。キャッシュしたディスクイメージは .iso の名前のままです。iCloud 同期は設定に必要なスクリプトも運びます。テレビ番組表の読み込みが安定しました。",
+            "ko": "포스터 제목은 들어갈 때는 한 줄만 쓰고, 같은 줄의 글자가 나란히 맞춰집니다. '소스' 페이지는 스크롤한 위치를 유지합니다. 검색에서 결과가 없는 소스를 숨깁니다. 클라우드 폴더의 세부 정보에 모든 하위 폴더가 나옵니다. 캐시한 디스크 이미지는 .iso 이름을 유지합니다. iCloud 동기화가 구성에 필요한 스크립트도 함께 옮깁니다. TV 편성표가 더 안정적으로 불러와집니다."
+          }
+        }
+      ]
+    },
+    {
       "version": "1.8.44",
       "build": 83,
       "date": "2026-12-08",
@@ -7930,11 +8162,11 @@
   ],
   "testflight": {
     "ios": {
-      "build": 83,
+      "build": 85,
       "link": "https://testflight.apple.com/join/dU6UNbzp"
     },
     "tvos": {
-      "build": 83,
+      "build": 85,
       "link": "https://testflight.apple.com/join/SSgWEwSr"
     }
   }
