@@ -1244,9 +1244,11 @@ def free_app_icons() -> bool:
 
 # The Pro pages are dead (the 1.8.44 sync): no entry point reaches them any more,
 # and their files go at build time so a later upstream sync cannot bring them back.
-# MemberTag moves out first — Settings still tags its rows with it — and the QA
-# branches that opened the deleted pages go with them. AccountStore stays: its
-# proAvailable/isPro still gate the music player skins, which are not part of this.
+# The QA branches that opened the deleted pages go with them. AccountStore stays:
+# its proAvailable/isPro still gate the music player skins, which are not part of
+# this. (MemberTag used to move out to a fork-only file for the same reason; since
+# the 1.8.46 sync the kept MemberCard.swift defines it again, so the fork-only
+# copy goes at build time instead — see remove_pro_dead_code.)
 # MemberCard.swift stays too (the 1.8.46 sync): upstream's new Audience views
 # (App/AudienceViews.swift, App/AudienceProfileView.swift) need the MemberCard and
 # AccountAvatar in it, display-only — the Account page that showed the card is
@@ -1313,6 +1315,14 @@ def remove_pro_dead_code() -> list:
         if path.exists():
             path.unlink()
             done.append(name)
+    # MemberTag moves back in (the 1.8.46 sync): the kept MemberCard.swift defines
+    # it again, so the fork-only copy made in 1.8.44 — when the card was deleted and
+    # Settings still needed the tag — would now be a duplicate definition (build
+    # #124 failed on the redeclaration). It goes at build time, like the Pro pages.
+    path = ROOT / "App/MemberTag.swift"
+    if path.exists():
+        path.unlink()
+        done.append("App/MemberTag.swift")
     return done
 
 
