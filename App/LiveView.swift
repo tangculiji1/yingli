@@ -27,7 +27,9 @@ struct LiveView: View {
                     Group {
                         if trimmed.isEmpty {
                             VStack(alignment: .leading, spacing: Layout.sectionSpacing) {
-                                RecentSearches(history: SearchHistory.decode(historyData), clear: { historyData = Data() }) { item in
+                                let past = SearchHistory.decode(historyData)
+                                RecentSearches(history: past, clear: { historyData = Data() },
+                                               remove: { historyData = SearchHistory.encode(SearchHistory.removing($0, from: past)) }) { item in
                                     query = item; remember(item)
                                 }
                                 LiveSourceGrid(sources: sources, grouped: true)
@@ -124,7 +126,7 @@ extension LiveGuide {
     static func forPlaylist(_ source: LiveSource, named playlistGuide: String?, channels: [Channel], in store: Store) -> LiveGuide? {
         guard let guide = LiveGuide(addresses: LiveGuide.addresses(for: source, playlist: playlistGuide, in: store),
                                     context: GuideRequestContext(sourceID: source.id, origin: source.url, headers: source.headers)) else { return nil }
-        if case .xmltv = guide.address, !channels.isEmpty { Task { await guide.load(channels) } }
+        guide.load(channels)
         return guide
     }
 }
@@ -380,10 +382,7 @@ struct ChannelListView: View {
         let addresses = LiveGuide.addresses(for: source, playlist: playlistGuide, in: store)
         let context = GuideRequestContext(sourceID: source.id, origin: source.url, headers: source.headers)
         if addresses != guide?.addresses ?? [] || context != guide?.context { guide = LiveGuide(addresses: addresses, context: context) }
-        if let guide, !channels.isEmpty, case .xmltv = guide.address {
-            let channels = channels
-            Task { await guide.load(channels) }
-        }
+        guide?.load(channels)
     }
 
     private func load() async {
@@ -763,6 +762,7 @@ struct FavoritesView: View {
                     if case .video(let video) = item { FavoriteFilmCard(video: video) }
                 }
             }
+            .levelsPosterTitles()
         }
         .tvFocusSection()
     }
@@ -775,6 +775,7 @@ struct FavoritesView: View {
                     if case .episode(let episode) = item { FavoriteEpisodeCard(episode: episode) }
                 }
             }
+            .levelsPosterTitles()
         }
         .tvFocusSection()
     }
@@ -1099,6 +1100,8 @@ struct LiveSourcesEditor: View {
     private let presented: Bool
     init(presented: Bool) { self.presented = presented }
     @State private var removing: SubscriptionEntry?
+    /// Groups folded away in the Hide or Show Live TV list, by section id, like Hide or Show Sources (#5568).
+    @State private var collapsed = Set<String>()
     #if os(iOS)
     @State private var adding = false
     #endif
@@ -1173,11 +1176,25 @@ struct LiveSourcesEditor: View {
             }
             ForEach(sections, id: \.id) { section in
                 let hidden = section.sources.filter { !shown($0) }
+                let folded = collapsed.contains(section.id)
                 Section {
-                    ForEach(section.sources) { source in row(source) }
+                    if !folded {
+                        ForEach(section.sources) { source in row(source) }
+                    }
                 } header: {
                     HStack(spacing: 12) {
-                        Text(section.title).lineLimit(1)
+                        Button {
+                            withAnimation(.smooth) {
+                                if folded { collapsed.remove(section.id) } else { collapsed.insert(section.id) }
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: folded ? "chevron.right" : "chevron.down")
+                                    .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                                Text(section.title).lineLimit(1)
+                            }
+                        }
+                        .accessibilityLabel(section.title)
                         Spacer(minLength: 8)
                         Button(L10n.text("Show All")) { setHidden(section.sources, false) }.disabled(hidden.isEmpty)
                         Button(L10n.text("Hide All")) { setHidden(section.sources, true) }.disabled(hidden.count == section.sources.count)
