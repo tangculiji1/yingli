@@ -166,6 +166,9 @@ import CoreAudio
     @ObservationIgnored private var traktPlayback: TraktPlayback?
     @ObservationIgnored private var traktSession = TraktScrobbleSession()
     @ObservationIgnored var scrobblesToTrakt = false
+    /// The same TMDB match for the title's audience (App/WatchAudience.swift), whether or not Trakt is signed in; main
+    /// profile only, like Trakt.
+    @ObservationIgnored private var audiencePlayback: TraktPlayback?
     /// The Emby, Jellyfin or Plex item playing (#3658), which hears how far playback got, and the reports sent so far.
     @ObservationIgnored private var serverItem: MediaServerItem?
     @ObservationIgnored private var serverSession = MediaServerReportSession()
@@ -556,9 +559,102 @@ import CoreAudio
     var hasOwnSubtitles: Bool { mediaTracks.legible?.options.isEmpty == false }
     /// A live stream: played at the live edge, without scrubbing.
     private(set) var isLive = false
-    /// The item is ready and has a finite duration, so there is a timeline to scrub. A live stream that
-    /// isn't a platform room (an IPTV channel, say) only shows itself here, as an indefinite duration.
+    /// The ready item has a positive, finite duration for the seek controls.
     private(set) var hasTimeline = false
+    /// The programme's scheduled duration, shown as progress while its media duration is unavailable.
+    private(set) var replayProgressDuration: Double?
+    private(set) var canSeekReplay = false
+    @ObservationIgnored private var replayCanReopen = false
+    @ObservationIgnored private var replayOffset = 0.0
+    @ObservationIgnored private var replaySeek: Task<Void, Never>?
+    private var replaySeekTarget: Double?
+    @ObservationIgnored private var replaySeekID: UUID?
+    @ObservationIgnored private var replayReopenPaused = false
+    @ObservationIgnored private var replayTimeOrigin: Double?
+    @ObservationIgnored private var timelineObservation: NSKeyValueObservation?
+
+    var replayElapsed: Double {
+        if let replaySeekTarget { return replaySeekTarget }
+        guard let origin = replayTimeOrigin, let seconds = item?.currentTime().seconds, seconds.isFinite else { return replayOffset }
+        return replayOffset + max(0, seconds - origin)
+    }
+
+    func seekReplay(to seconds: Double) {
+        guard canSeekReplay, let duration = replayProgressDuration, let channel = playing,
+              let item, player.currentItem === item, seconds.isFinite else { return }
+        let target = min(max(0, seconds), max(0, duration - 0.1))
+        let active = generation
+        replaySeek?.cancel()
+        let requestID = UUID()
+        replaySeekID = requestID
+        replaySeekTarget = target
+        replaySeek = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                if self.replaySeekID == requestID { self.replaySeekTarget = nil; self.replaySeekID = nil }
+            }
+            // Reopenable catch-up URLs address the entire programme; a short sliding HLS seekable range does not.
+            if !self.replayCanReopen, let origin = self.replayTimeOrigin {
+                let seconds = origin + target - self.replayOffset
+                let ranges = item.seekableTimeRanges.lazy.map(\.timeRangeValue)
+                let position = ranges.compactMap { range -> Double? in
+                    let start = range.start.seconds, end = range.end.seconds
+                    guard start.isFinite, end.isFinite, end > start else { return nil }
+                    if seconds >= start, seconds < end { return seconds }
+                    guard !self.replayCanReopen else { return nil }
+                    return min(max(start, seconds), max(start, end - 0.1))
+                }.min { abs($0 - seconds) < abs($1 - seconds) }
+                if let position, await self.player.seek(to: CMTime(seconds: position, preferredTimescale: 600),
+                                                       toleranceBefore: .zero, toleranceAfter: .zero) { return }
+            }
+            guard self.generation == active, self.player.currentItem === item, self.timelineObservation != nil, !Task.isCancelled else { return }
+            let offset = min(target.rounded(.down), max(0, duration.rounded(.up) - 1))
+            // The same URL must also be reopened when returning to the beginning of the original interval.
+            guard let reopened = ProgramCatchup.seek(channel, to: offset) else { return }
+            let paused = self.player.timeControlStatus == .paused
+            self.detachItem(); self.observation = nil; self.timeObservation = nil
+            self.player.pause(); self.player.removeAllItems(); self.item = nil
+            // Close the old upstream before opening the next interval. In particular, a 4K TS adapter
+            // keeps reading even after its player item is detached, until its remux session is stopped.
+            self.stopRescue(); self.rescueAttempt = PlaybackRescue.Attempt()
+            if let previous = self.automatic { Remux.stop(previous); CloudStreams.stop(previous) }
+            self.automatic = nil
+            let previousProxy = self.proxy
+            self.proxy = nil; self.proxyOrigin = nil; self.canRetryDirectHLS = false
+            self.replayReopenPaused = paused
+            self.recoveryPause.noteReconnect(currentlyPaused: paused, fromFailure: false, at: ProcessInfo.processInfo.systemUptime)
+            self.replayOffset = offset
+            self.loading = true; self.showsPicture = false; self.pictureReadiness.reset(); self.openedAt = .now
+            self.lineReadyAt = nil; self.repackagedForPicture = false
+            if let previousProxy { await previousProxy.stop() }
+            guard self.generation == active, self.replaySeekID == requestID, !Task.isCancelled else { return }
+            let prepared: Prepared
+            do {
+                prepared = try await self.prepare(reopened)
+            } catch {
+                guard self.generation == active, self.replaySeekID == requestID, !Task.isCancelled else { return }
+                Diagnostics.shared.failure("player", "replay seek preparation", error)
+                self.loading = false
+                self.error = error.localizedDescription
+                return
+            }
+            guard self.generation == active, self.replaySeekID == requestID, !Task.isCancelled else {
+                return Self.stopAdapter(prepared)
+            }
+            if prepared.matroska {
+                Self.stopAdapter(prepared)
+                self.loading = false
+                self.error = L10n.text("Playback was interrupted.")
+                return
+            }
+            self.rangeRetried = false; self.rung = nil; self.rungTried = false; self.rescues = 0
+            self.loopbackRecovered = nil; self.dropRecovery = PlaybackDropRecovery(); self.reopenedAfterDrop = false
+            self.adoptHLSAdapter(prepared, channel: reopened, generation: active)
+            self.playing = reopened; self.automatic = prepared.url
+            self.externalSubtitles.playing(prepared.url)
+            self.configure(reopened, url: prepared.url, generation: active)
+        }
+    }
     /// Mirrors the player, for play, mute and volume controls drawn outside AVKit's controls.
     private(set) var paused = false
     private(set) var muted = false
@@ -577,6 +673,10 @@ import CoreAudio
     @ObservationIgnored private var relayAddress: (url: URL, address: URL)?
     @ObservationIgnored private var relayedForAirPlay: URL?
     @ObservationIgnored private var airPlayRelay: Task<Void, Never>?
+    @ObservationIgnored private var airPlayRestore: Task<Void, Never>?
+    @ObservationIgnored private var airPlayRestoreID: UUID?
+    @ObservationIgnored private var wasOnAirPlay = false
+    @ObservationIgnored private var restoreAfterAirPlay = false
     @ObservationIgnored private var routeObserver: NSObjectProtocol?
     @ObservationIgnored private var externalObservation: NSKeyValueObservation?
     @ObservationIgnored private var loggedRoute: String?
@@ -595,6 +695,11 @@ import CoreAudio
     private var rescues = 0
     /// An episode resolved again by its source, for a fresh link when the one playing expires; set for catalog episodes.
     var renewLink: (@MainActor (Channel) async -> Channel?)?
+    /// Starts the episode's plugin afresh, for one whose own local playback server stays dead (`recoverLoopback`).
+    var restartPlugin: (@MainActor (Channel) async -> Bool)?
+    /// When a plugin was last started afresh for its dead local server. Kept across lines: every line of such a source
+    /// names the same server.
+    private var pluginRestarted: ContinuousClock.Instant?
     /// Fresh links for the episodes playing and queued (`LinkRenewal`), by address.
     private var linkRenewals: [URL: LinkRenewal] = [:]
     /// Whether the episode's link was read by this device after AVPlayer gave up on it, and how (`rescueLink`).
@@ -670,6 +775,7 @@ import CoreAudio
                 // Stopped at the end by the Sleep Timer with the next episode queued: Play goes on to it.
                 if upcoming != nil, player.items().count > 1 { player.advanceToNextItem() } else { player.seek(to: .zero) }
             }
+            replayReopenPaused = false
             recoveryPause.clear()
             #if !os(macOS)
             // A muted preview may have left the session mixing (`MutedPreviewAudio`) while this player was paused.
@@ -685,6 +791,10 @@ import CoreAudio
     }
 
     func skip(_ seconds: Double) {
+        if canSeekReplay {
+            seekReplay(to: replayElapsed + seconds)
+            return
+        }
         guard let item = player.currentItem, item.status == .readyToPlay else { return }
         let current = player.currentTime().seconds
         guard current.isFinite else { return }
@@ -768,6 +878,7 @@ import CoreAudio
         if let failureObserver { NotificationCenter.default.removeObserver(failureObserver) }
         endObserver = nil; failureObserver = nil
         tracksObservation = nil; observedAudioTracks = []
+        clearTimeline()
         checkingSegmentsActive = false; repackagingSegments = false
         sampler?.cancel(); sampler = nil
     }
@@ -849,7 +960,10 @@ import CoreAudio
     /// `gatewayOnly`: only the plugin-again rung, asked first in the failure chain (cheapest; nothing else matches 502-504).
     private func retryThroughProxy(after failure: Error?, channel: Channel, url: URL, generation active: UUID, gatewayOnly: Bool = false,
                                    otherwise giveUp: @escaping @MainActor (String?) -> Void) -> Bool {
-        guard !rungTried, proxy == nil, liveRoom == nil, ["http", "https"].contains(url.scheme), !Remux.isRemuxed(url),
+        // The Mac's proxy already served the master, but a rendition chosen by AVPlayer can outlast its timeout.
+        let slowRendition = !gatewayOnly && lineReadyAt == nil && HLSProxy.playlistTimedOut(failure)
+            && proxy?.serves(url) == true ? proxyOrigin : nil
+        guard !rungTried, slowRendition != nil || (proxy == nil && liveRoom == nil), ["http", "https"].contains(url.scheme), !Remux.isRemuxed(url),
               !LocalMediaServer.shared.serves(url) else { return false }
         let loopback = ["127.0.0.1", "localhost"].contains(url.host() ?? "")
         let status = transfer.httpStatus ?? item?.errorLog()?.events.last?.errorStatusCode
@@ -859,12 +973,13 @@ import CoreAudio
         let onDemandPlaylist = false
         #endif
         let chosen: String
-        if !gatewayOnly, HLSProxy.recovers(failure, onDemandPlaylist: onDemandPlaylist) { chosen = "hls-proxy" }
+        if !gatewayOnly, slowRendition != nil || HLSProxy.recovers(failure, onDemandPlaylist: onDemandPlaylist) { chosen = "hls-proxy" }
         else if loopback, HLSProxy.gatewayFailure(failure) || [502, 503, 504].contains(status ?? 0) { chosen = "plugin-again" }
         else { return false }
         rungTried = true; rung = chosen; retrying(via: chosen)
         detachItem(); observation = nil; loading = true
         Diagnostics.shared.record(.warning, "player", "retry rung=\(chosen) host=\(url.host() ?? "-") \(failure.map(Self.describe) ?? "-")")
+        let oldAdapter = slowRendition == nil ? nil : proxy
         preparation = Task { [weak self] in
             guard chosen == "hls-proxy" else {
                 try? await Task.sleep(for: .seconds(1))
@@ -872,9 +987,12 @@ import CoreAudio
                 self.configure(channel, url: url, generation: active)
                 return
             }
-            let adapter = HLSProxy(headers: channel.headers.merging(CloudStreams.playlistHeaders(for: url) ?? [:]) { $1 })
+            await oldAdapter?.stop()
+            guard !Task.isCancelled else { return }
+            let upstream = slowRendition ?? url
+            let adapter = HLSProxy(headers: channel.headers.merging(CloudStreams.playlistHeaders(for: upstream) ?? [:]) { $1 })
             let address: URL
-            do { address = try await adapter.start(url: url, patience: .retry) }
+            do { address = try await adapter.start(url: upstream, patience: slowRendition == nil ? .retry : .retryRenditions) }
             catch {
                 guard let self, self.generation == active, !Task.isCancelled else { return }
                 Diagnostics.shared.record(.warning, "player", "retry rung=hls-proxy gave up host=\(url.host() ?? "-") \(error.localizedDescription)")
@@ -882,7 +1000,7 @@ import CoreAudio
                 return
             }
             guard let self, self.generation == active, !Task.isCancelled else { await adapter.stop(); return }
-            self.proxy = adapter; self.proxyOrigin = url
+            self.proxy = adapter; self.proxyOrigin = upstream
             self.renewLive(adapter, channel: channel, generation: active)
             if self.automatic == url { self.automatic = address }
             self.configure(channel, url: address, generation: active)
@@ -957,6 +1075,7 @@ import CoreAudio
             if position > 0 { pendingResume = position }
             // A renewed source can add or replace native markers for this same episode.
             sourceSkips = reopened.skips; skipOffer = nil
+            adoptHLSAdapter(prepared, channel: reopened, generation: active)
             playing = reopened; automatic = prepared.url
             configure(reopened, url: prepared.url, generation: active)
             return true
@@ -994,6 +1113,28 @@ import CoreAudio
             }
             guard self.generation == active, !Task.isCancelled else { return }
             otherwise()
+        }
+        return true
+    }
+
+    /// A playlist the optional ad filter cannot play can still use AVPlayer's original address once.
+    private func retryDirectHLS(after failure: Error?, channel: Channel, url: URL, generation active: UUID) -> Bool {
+        guard canRetryDirectHLS, let adapter = proxy, adapter.serves(url), let upstream = proxyOrigin else { return false }
+        let position = player.currentTime().seconds
+        let paused = player.timeControlStatus == .paused
+        if pendingResume == nil, !isLive, position.isFinite, position > 1 { pendingResume = position; exactResume = true }
+        recoveryPause.noteReconnect(currentlyPaused: paused, fromFailure: true, at: ProcessInfo.processInfo.systemUptime)
+        canRetryDirectHLS = false
+        rungTried = true; rung = "hls-direct"; retrying(via: "hls-direct")
+        proxy = nil; proxyOrigin = nil
+        detachItem(); observation = nil; loading = true
+        Diagnostics.shared.record(.warning, "player", "hls proxy startup refused host=\(upstream.host() ?? "-"); opening directly")
+        preparation = Task { [weak self] in
+            await adapter.stop()
+            guard let self, self.generation == active, !Task.isCancelled else { return }
+            if self.automatic == url { self.automatic = upstream }
+            self.externalSubtitles.playing(upstream)
+            self.configure(channel, url: upstream, generation: active)
         }
         return true
     }
@@ -1097,8 +1238,20 @@ import CoreAudio
                 // Give a waking plugin server a brief beat, then ask the source for a fresh playback link.
                 try? await Task.sleep(for: .milliseconds(500))
                 guard self.generation == active, !Task.isCancelled else { return }
-                let renewed = await self.renewLink?(channel)
+                var renewed = await self.renewLink?(channel)
                 guard self.generation == active, !Task.isCancelled else { return }
+                // The source answered with a loopback port nothing listens on: its plugin still names the server the
+                // system took. Started afresh, the plugin opens its server again; then it is asked once more.
+                if let link = renewed, self.pluginRestarted.map({ $0.duration(to: .now) > .seconds(60) }) ?? true,
+                   await PlaybackFailure.loopbackPortRefuses(link.url) {
+                    guard self.generation == active, !Task.isCancelled else { return }
+                    self.pluginRestarted = .now
+                    let restarted = await self.restartPlugin?(channel) ?? false
+                    Diagnostics.shared.record(.warning, "player", "renewed link names a dead loopback port=\(link.url.port ?? 0); plugin restarted=\(restarted)")
+                    guard self.generation == active, !Task.isCancelled else { return }
+                    if restarted { renewed = await self.renewLink?(channel) }
+                    guard self.generation == active, !Task.isCancelled else { return }
+                }
                 if let renewed, await self.reopen(channel, renewed: renewed, at: position, generation: active, context: "loopback renew prepare") { return }
                 let fallbackError = NSError(domain: NSURLErrorDomain, code: code)
                 if self.tryNextLine(after: fallbackError) { return }
@@ -1266,13 +1419,14 @@ import CoreAudio
             let prepared: Prepared
             do {
                 if let room { channel = try await LiveCatalog.resolve(room).channel }
-                prepared = try await self.prepare(channel)
+                prepared = try await self.prepare(channel, liveChannel: self.isLive || self.startsFromLivePlaylist)
             }
             catch {
                 guard self.generation == active, !Task.isCancelled else { return }
                 self.error = error.localizedDescription; self.loading = false; return
             }
             guard self.generation == active, !Task.isCancelled, !prepared.matroska else { return Self.stopAdapter(prepared) }
+            self.adoptHLSAdapter(prepared, channel: channel, generation: active)
             self.configure(channel, url: prepared.url, generation: active)
             self.automatic = prepared.url
         }
@@ -1307,6 +1461,7 @@ import CoreAudio
                 self.error = summary.message
                 return
             }
+            self.repackagedForPicture = true
             self.configure(channel, url: remuxed, generation: active)
             self.externalSubtitles.playing(remuxed)
             self.automatic = remuxed
@@ -1737,12 +1892,15 @@ import CoreAudio
                     Diagnostics.shared.record(.info, "player", "route outputs=\(outputs) external=\(self.player.isExternalPlaybackActive) "
                         + "allowed=\(self.player.allowsExternalPlayback) reach=\(reach)")
                 }
-                self.followAirPlay()
+                self.airPlayRouteChanged()
             }
         }
-        externalObservation = player.observe(\.isExternalPlaybackActive, options: [.new]) { player, _ in
+        externalObservation = player.observe(\.isExternalPlaybackActive, options: [.new]) { [weak self] player, _ in
             let active = player.isExternalPlaybackActive
-            Task { @MainActor in Diagnostics.shared.record(.info, "player", "external playback active=\(active)") }
+            Task { @MainActor [weak self] in
+                Diagnostics.shared.record(.info, "player", "external playback active=\(active)")
+                self?.restoreLocalHLSAfterAirPlay()
+            }
         }
         #if DEBUG
         let qaRoute = UserDefaults.standard.double(forKey: "qaAirPlayRoute")
@@ -1977,19 +2135,22 @@ import CoreAudio
     @ObservationIgnored private var observedAudioTracks: [CMPersistentTrackID] = []
     private var failureObserver: NSObjectProtocol?
     private var preparation: Task<Void, Never>?
-    /// The local HLS proxy the stream plays through: always on the Mac, elsewhere after a direct failure (`retryThroughProxy`).
+    /// The local HLS proxy the stream plays through, including ad filtering and recovery.
     private var proxy: HLSProxy?
     /// The retry rung this playback took (`retryThroughProxy`), until it plays or fails.
     private var rung: String?
     /// What `proxy` fetches: the stream's own address, for `rescueLink` when the proxy answered 495 for its certificate.
     private var proxyOrigin: URL?
+    private var canRetryDirectHLS = false
     private var rungTried = false
     /// The session on screen, which casts from the Bilibili app control.
     static weak var current: PlaybackSession?
-    func start(_ channel: Channel) {
+    private var startsFromLivePlaylist = false
+    func start(_ channel: Channel, livePlaylist: Bool = false) {
         Self.current = self
         // The queue has already moved on to this episode by itself; never swallow an explicit restart after an error.
         if let advanced, advanced == channel, error == nil { self.advanced = nil; return }
+        startsFromLivePlaylist = livePlaylist && channel.replay == nil
         lines = channel.alternates.isEmpty ? [] : channel.lines
         line = 0; triedLines = [0]; slowLines = []
         open(channel)
@@ -2043,9 +2204,10 @@ import CoreAudio
     }
 
     private func open(_ channel: Channel) {
+        replayReopenPaused = false
         savedDownload = channel.url.scheme == DownloadLibrary.scheme
         stop(); error = nil; errorDetails = nil; errorSymbol = "play.slash.fill"; loading = true; showsPicture = false; pictureReadiness.reset(); openedAt = .now; sourceDanmaku = []; qualities = []; quality = nil; switchNotice = nil
-        let live = channel.replay == nil && (LiveCatalog.isRoom(channel.url) || channel.group == L10n.text("Bilibili Live"))
+        let live = channel.replay == nil && (startsFromLivePlaylist || LiveCatalog.isRoom(channel.url) || channel.group == L10n.text("Bilibili Live"))
         begin(channel, live: live)
         isLive = live
         // Live: a live room, or a channel of a live playlist (only on-demand episodes have a history context).
@@ -2057,6 +2219,8 @@ import CoreAudio
                                     danmaku: UserDefaults.standard.object(forKey: DanmakuPreference.key) == nil || UserDefaults.standard.bool(forKey: DanmakuPreference.key),
                                     sharper: UserDefaults.standard.bool(forKey: VideoEnhancement.upscaleKey))
         let activeGeneration = generation
+        let liveChannel = live
+        let preparingAt = ContinuousClock.now
         lineReadyAt = nil
         if lines.count > 1 {
             lineWatch = Task { [weak self] in
@@ -2092,7 +2256,7 @@ import CoreAudio
                 channel = await LiveCatalog.playable(channel)
             }
             let prepared: Prepared
-            do { prepared = try await self.prepare(channel) }
+            do { prepared = try await self.prepare(channel, liveChannel: liveChannel) }
             catch {
                 guard self.generation == activeGeneration, !Task.isCancelled else { return }
                 if self.tryNextLine(after: error) { return }
@@ -2104,14 +2268,13 @@ import CoreAudio
             }
             if let serverPosition, self.generation == activeGeneration { await self.applyServerPosition(serverPosition, channel: channel) }
             guard self.generation == activeGeneration, !Task.isCancelled else { return Self.stopAdapter(prepared) }
-            #if os(macOS)
-            self.proxy = prepared.adapter; self.proxyOrigin = prepared.adapterOrigin
-            if let adapter = prepared.adapter { self.renewLive(adapter, channel: channel, generation: activeGeneration) }
-            #endif
             // Drives keep originals as uploaded. One that couldn't be repackaged for AVPlayer: say so now, or
             // switch to the drive's transcoded line, instead of letting AVPlayer fail with a vague error.
             if prepared.matroska { self.handleUnplayableMatroska(); return }
+            self.adoptHLSAdapter(prepared, channel: channel, generation: activeGeneration)
             let address = prepared.url
+            let elapsed = preparingAt.duration(to: .now).components
+            Diagnostics.shared.record(.info, "player", "prepared ms=\(elapsed.seconds * 1000 + elapsed.attoseconds / 1_000_000_000_000_000)")
             self.configure(channel, url: address, generation: activeGeneration)
             self.playing = channel; self.automatic = address
             self.externalSubtitles.begin(channel, playing: address)
@@ -2167,6 +2330,7 @@ import CoreAudio
         let relayed = relayAddress.flatMap { $0.url == url ? $0.address : nil }
         relayAddress = nil
         attached = (channel, url, activeGeneration); relayedForAirPlay = relayed == nil ? nil : url
+        if Self.airPlayRoute { wasOnAirPlay = true }
         #else
         let relayed: URL? = nil
         #endif
@@ -2181,7 +2345,7 @@ import CoreAudio
         if qaSpeed > 0 { setDefaultSpeed(qaSpeed) }
         #endif
         if pendingResume == nil {
-            if !recoveryPause.consumeStayPaused() { player.play() }
+            if !replayReopenPaused, !recoveryPause.consumeStayPaused() { player.play() }
         } else { seekAhead() }
         #if DEBUG
         // `-qaSeek <seconds>` starts playback there, for screenshots.
@@ -2211,6 +2375,63 @@ import CoreAudio
     }
 
     #if os(iOS)
+    /// Restore optional HLS filtering once AirPlay has actually handed playback back to this device.
+    private func airPlayRouteChanged() {
+        let onAirPlay = Self.airPlayRoute
+        if onAirPlay {
+            wasOnAirPlay = true; restoreAfterAirPlay = false
+            airPlayRestore?.cancel(); airPlayRestore = nil; airPlayRestoreID = nil
+            followAirPlay()
+        } else {
+            if wasOnAirPlay { restoreAfterAirPlay = true }
+            wasOnAirPlay = false
+            restoreLocalHLSAfterAirPlay()
+        }
+    }
+
+    private func restoreLocalHLSAfterAirPlay() {
+        guard restoreAfterAirPlay, !Self.airPlayRoute, !player.isExternalPlaybackActive, airPlayRestore == nil,
+              let attached, attached.generation == generation, let currentItem = item, player.currentItem === currentItem else { return }
+        let (channel, url, active) = attached
+        // Only the optional filter for a directly reachable on-demand HLS URL; other adapters have their own lifecycle.
+        guard AdSkip.enabled, !isLive, proxy == nil, ["http", "https"].contains(url.scheme),
+              url.pathExtension.lowercased() == "m3u8", channel.url.scheme != DownloadLibrary.scheme,
+              CastRelay.airPlayReach(url) == .direct else { restoreAfterAirPlay = false; return }
+        restoreAfterAirPlay = false
+        let id = UUID()
+        airPlayRestoreID = id
+        airPlayRestore = Task { [weak self] in
+            let adapter = HLSProxy(headers: channel.headers.merging(CloudStreams.playlistHeaders(for: url) ?? [:]) { $1 })
+            let address: URL
+            do { address = try await adapter.start(url: url, patience: .adFiltering) }
+            catch {
+                await adapter.stop()
+                guard let self, self.airPlayRestoreID == id else { return }
+                self.airPlayRestore = nil; self.airPlayRestoreID = nil
+                return
+            }
+            guard let self, !Task.isCancelled, self.airPlayRestoreID == id, self.generation == active,
+                  self.item === currentItem, self.player.currentItem === currentItem, self.attached?.url == url,
+                  !Self.airPlayRoute, !self.player.isExternalPlaybackActive, AdSkip.enabled, self.proxy == nil else {
+                if let self, self.airPlayRestoreID == id { self.airPlayRestore = nil; self.airPlayRestoreID = nil }
+                await adapter.stop(); return
+            }
+            self.airPlayRestore = nil; self.airPlayRestoreID = nil
+            let position = self.player.currentTime().seconds
+            let paused = currentItem.status == .readyToPlay && self.pendingResume == nil && self.player.timeControlStatus == .paused
+            if self.pendingResume == nil, position.isFinite, position > 1 {
+                self.pendingResume = position; self.exactResume = true
+            }
+            self.recoveryPause.noteReconnect(currentlyPaused: paused, fromFailure: false, at: ProcessInfo.processInfo.systemUptime)
+            self.detachItem(); self.observation = nil
+            self.proxy = adapter; self.proxyOrigin = url; self.canRetryDirectHLS = true
+            self.renewLive(adapter, channel: channel, generation: active)
+            if self.automatic == url { self.automatic = address }
+            self.externalSubtitles.playing(address)
+            self.configure(channel, url: address, generation: active)
+        }
+    }
+
     /// AirPlay chosen while a stream served on this device's loopback plays (a repackaged file, a download, a plugin's
     /// proxy), or such a stream opened while AirPlay is on. The receiver can't reach that address, so it had only the
     /// sound (#1941, #2034). The stream opens again where it was from `CastRelay`, which serves it to the local network,
@@ -2220,6 +2441,20 @@ import CoreAudio
               relayedForAirPlay != attached.url, CastRelay.airPlayReach(attached.url) == .relay,
               Self.airPlayRoute, !Self.screenCaptured else { return }
         let (channel, url, active) = attached
+        if canRetryDirectHLS, let adapter = proxy, adapter.serves(url), let upstream = proxyOrigin {
+            let position = player.currentTime().seconds
+            let paused = item?.status == .readyToPlay && pendingResume == nil && player.timeControlStatus == .paused
+            if pendingResume == nil, !isLive, position.isFinite, position > 1 {
+                pendingResume = position; exactResume = true
+            }
+            recoveryPause.noteReconnect(currentlyPaused: paused, fromFailure: false, at: ProcessInfo.processInfo.systemUptime)
+            canRetryDirectHLS = false; proxy = nil; proxyOrigin = nil
+            if automatic == url { automatic = upstream }
+            detachItem(); observation = nil
+            Task { await adapter.stop() }
+            configure(channel, url: upstream, generation: active)
+            return
+        }
         let playlist = url.pathExtension.lowercased() == "m3u8" || Remux.isSegmented(url)
         airPlayRelay = Task { [weak self] in
             let address = try? await CastRelay.shared.address(for: url, headers: channel.headers, playlist: playlist, towards: nil)
@@ -2629,10 +2864,43 @@ import CoreAudio
                       self.pictureReadiness.hasObserver, Self.inFront else { continue }
                 dark += 0.5
                 guard dark >= Self.repackagedPicturePatience else { continue }
+                // A ready HLG stream can play sound without drawing a picture or reporting an error. Retry the
+                // same segments without the optional master attribute, once, before reporting no picture.
+                if self.rescueAttempt.address == url, self.rescueAttempt.rung == "rescue-ts",
+                   let alternate = PlaybackRescue.retryWithoutHLGAttribute(url) {
+                    self.detachItem(); self.observation = nil
+                    self.rescueAttempt.address = alternate; self.rescueAttempt.rung = "rescue-ts-implicit-hlg"
+                    self.rescueAttempt.ready = false
+                    if self.automatic == url { self.automatic = alternate }
+                    self.loading = true; self.showsPicture = false; self.pictureReadiness.reset()
+                    self.retrying(via: "rescue-ts-implicit-hlg")
+                    Diagnostics.shared.record(.warning, "player", "rescue HLG picture did not draw; retrying without master attribute")
+                    self.configure(channel, url: alternate, generation: active)
+                    return
+                }
+                if self.retryRemuxHLG(item, channel: channel, url: url, generation: active) { return }
                 self.repackagedPictureFailed(item, channel: channel, url: url)
                 return
             }
         }
+    }
+
+    /// Retry a repackaged HLS stream with the same segments and HDR metadata, without the optional HLG master flag.
+    private func retryRemuxHLG(_ item: AVPlayerItem, channel: Channel, url: URL, generation active: UUID) -> Bool {
+        guard repackagedForPicture, player.currentItem === item, let alternate = Remux.masterWithoutHLG(for: url) else { return false }
+        let position = player.currentTime().seconds
+        if !isLive, pendingResume == nil, item.duration.isNumeric, position.isFinite, position > 1 {
+            pendingResume = position; exactResume = true
+        }
+        recoveryPause.noteReconnect(currentlyPaused: player.timeControlStatus == .paused, fromFailure: true, at: ProcessInfo.processInfo.systemUptime)
+        player.pause(); detachItem(); observation = nil
+        loading = true; showsPicture = false; pictureReadiness.reset()
+        if automatic == url { automatic = alternate }
+        externalSubtitles.playing(alternate)
+        retrying(via: "hls-implicit-hlg")
+        Diagnostics.shared.record(.warning, "player", "repackaged HLG picture refused; retrying without master attribute")
+        configure(channel, url: alternate, generation: active)
+        return true
     }
 
     private func repackagedPictureFailed(_ item: AVPlayerItem, channel: Channel, url: URL) {
@@ -2695,12 +2963,62 @@ import CoreAudio
         }
     }
 
+    private func clearTimeline() {
+        timelineObservation = nil
+        hasTimeline = false
+        replayProgressDuration = nil
+        replayTimeOrigin = nil
+        canSeekReplay = false
+        replayCanReopen = false
+    }
+
+    /// The share of a programme's scheduled length its media holds when a replay counts as the whole programme:
+    /// servers cut at their own segments, a few seconds either side of the guide's times.
+    private static let completeReplayShare = 0.95
+
+    private func updateTimeline(_ item: AVPlayerItem, replay: ProgrammeReplay?) {
+        let ready = item.status == .readyToPlay
+        let duration = item.duration.seconds
+        let ranges = item.seekableTimeRanges.lazy.map(\.timeRangeValue)
+        let hasRange = ranges.contains { $0.duration.seconds > 0 }
+        let scheduled = replay.map { $0.end.timeIntervalSince($0.start) }
+        // A playlist that holds the programme from start to end is scrubbed as any video is, with its skip buttons and
+        // speeds and no new request. One that holds less of it (a sliding window, a first part) is reopened at the
+        // position asked for, when its address can be.
+        let complete = scheduled.map { duration.isFinite && duration >= $0 * Self.completeReplayShare } ?? false
+        let timeline = ready && duration.isFinite && duration > 0
+            && (replay == nil || (replayOffset == 0 && hasRange && (!replayCanReopen || complete)))
+        if hasTimeline != timeline { hasTimeline = timeline }
+        let fallback = ready && !timeline ? scheduled.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } : nil
+        if replayProgressDuration != fallback { replayProgressDuration = fallback }
+        let seekable = fallback != nil && (replayCanReopen || hasRange)
+        if canSeekReplay != seekable { canSeekReplay = seekable }
+        if fallback != nil, replayTimeOrigin == nil {
+            // Keep the first media timestamp even if the stream's window moves. A stream
+            // with no seekable range can still report its timestamp once playback starts.
+            replayTimeOrigin = ranges.map { $0.start.seconds }.first { $0.isFinite }
+            if replayTimeOrigin == nil, player.currentItem === item, player.timeControlStatus == .playing {
+                let seconds = item.currentTime().seconds
+                if seconds.isFinite, seconds != 0 { replayTimeOrigin = seconds }
+            }
+        }
+    }
+
     /// Follows the episode's item (ready, failed, ended), the player's state, and the transfer, for this playback.
     private func watch(_ item: AVPlayerItem, channel: Channel, url: URL, generation activeGeneration: UUID) {
+        clearTimeline()
         self.item = item
         audioChoices = []; audioChoice = nil; observedAudioTracks = []; ungroupedUnplayable = []; liveReadyAt = nil; stuckPlayback.reset()
         mediaTracks.follow(item)
-        hasTimeline = item.status == .readyToPlay && item.duration.isNumeric
+        let replay = channel.replay
+        replayCanReopen = ProgramCatchup.seek(channel, to: 0) != nil
+        updateTimeline(item, replay: replay)
+        timelineObservation = item.observe(\.duration, options: [.new]) { [weak self] item, _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.generation == activeGeneration, self.item === item, self.timelineObservation != nil else { return }
+                self.updateTimeline(item, replay: replay)
+            }
+        }
         tracksObservation = item.observe(\.tracks, options: [.initial, .new]) { [weak self] item, _ in
             Task { @MainActor [weak self] in
                 guard let self, self.generation == activeGeneration, self.item === item else { return }
@@ -2710,14 +3028,17 @@ import CoreAudio
         }
         observation = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
             let status = item.status
-            let timeline = status == .readyToPlay && item.duration.isNumeric
             let failure = item.error
             let refused = Self.refusedLink(failure, log: item.errorLog())
             let network = Self.networkFailure(failure)
             Task { @MainActor [weak self] in
                 guard let self, self.generation == activeGeneration, self.item === item else { return }
-                self.hasTimeline = timeline
+                if self.timelineObservation != nil { self.updateTimeline(item, replay: replay) }
                 if status == .readyToPlay {
+                    if self.replayReopenPaused {
+                        self.replayReopenPaused = false
+                        _ = self.recoveryPause.consumeStayPaused()
+                    }
                     if self.isLive { self.liveReadyAt = .now }
                     self.lineReadyAt = .now; self.lineWatch?.cancel(); self.lineWatch = nil
                     self.noteRungRecovered(url)
@@ -2760,10 +3081,14 @@ import CoreAudio
                     }
                     self.checkSegmentedPicture(item, channel: channel, url: url, generation: activeGeneration)
                     self.checkHiddenVideo(item, channel: channel, url: url, generation: activeGeneration)
-                    if self.repackagedForPicture { self.watchRepackagedPicture(item, channel: channel, url: url, generation: activeGeneration) }
+                    if self.repackagedForPicture || (self.rescueAttempt.address == url && ["rescue-ts", "rescue-ts-implicit-hlg"].contains(self.rescueAttempt.rung ?? "")) {
+                        self.watchRepackagedPicture(item, channel: channel, url: url, generation: activeGeneration)
+                    }
                 }
                 if status == .failed {
+                    if self.retryDirectHLS(after: failure, channel: channel, url: url, generation: activeGeneration) { return }
                     if self.rescueFailed(after: failure, channel: channel, url: url, generation: activeGeneration) { return }
+                    if Self.refusedVariant(failure), self.retryRemuxHLG(item, channel: channel, url: url, generation: activeGeneration) { return }
                     if self.retryThroughProxy(after: failure, channel: channel, url: url, generation: activeGeneration, gatewayOnly: true, otherwise: { _ in }) { return }
                     if self.retryRange(after: failure, channel: channel, url: url, generation: activeGeneration) { return }
                     if self.rescueLink(after: failure, channel: channel, url: url, generation: activeGeneration) { return }
@@ -2771,6 +3096,7 @@ import CoreAudio
                     if self.retryConvertingAudio(after: failure, channel: channel, url: url, generation: activeGeneration) { return }
                     let giveUp = { @MainActor [weak self] (reason: String?) -> Void in
                         guard let self, self.generation == activeGeneration else { return }
+                        if self.retryDirectHLS(after: failure, channel: channel, url: url, generation: activeGeneration) { return }
                         self.giveUp(failure, item: item, channel: channel, url: url, refused: refused, network: network, proxyReason: reason)
                     }
                     // The rest of the chain; a link the container rescue finds nothing for comes back here. One tail: `giveUp`.
@@ -2792,6 +3118,7 @@ import CoreAudio
             let logStatus = item?.errorLog()?.events.last?.errorStatusCode
             Task { @MainActor [weak self] in
                 guard let self, let item, self.generation == activeGeneration, self.item === item else { return }
+                if self.retryDirectHLS(after: failure, channel: channel, url: url, generation: activeGeneration) { return }
                 if self.recoverLoopback(Self.urlErrorCode(failure), channel: channel, url: url, generation: activeGeneration) { return }
                 if self.resumeAfterDrop(failure, channel: channel, url: url, generation: activeGeneration) { return }
                 let host = self.transfer.host ?? channel.url.host()
@@ -2840,7 +3167,8 @@ import CoreAudio
             let paused = player.timeControlStatus == .paused
             let playing = player.timeControlStatus == .playing
             Task { @MainActor [weak self] in
-                guard let self, self.generation == activeGeneration else { return }
+                guard let self, self.generation == activeGeneration, self.item === item, self.player.currentItem === item else { return }
+                if playing || waiting { self.replayReopenPaused = false }
                 if playing, !self.sleepFade.isActive, self.sleepFadeRevision != nil { self.cancelSleepFade() }
                 self.buffering = waiting
                 self.paused = paused
@@ -2919,7 +3247,11 @@ import CoreAudio
         #if DEBUG
         if UserDefaults.standard.bool(forKey: "qaRateLog") { logRate(item) }
         #endif
-        catchUpLive(item)
+        if let replay = channel.replay {
+            updateTimeline(item, replay: replay)
+        } else {
+            catchUpLive(item)
+        }
         queueUpcomingIfDue(item)
         if let url = playing?.url { CENCStreams.updatePosition(for: url, seconds: pendingResume ?? player.currentTime().seconds) }
         if tick % 5 == 0 { saveHistory() }
@@ -2929,9 +3261,11 @@ import CoreAudio
         var next = Transfer(received: events.reduce(Int64(0)) { $0 + max(0, $1.numberOfBytesTransferred) })
         // A resource-loader stream's bytes never reach the access log.
         let cloud = automatic.flatMap { CloudStreams.transfer(for: $0) ?? Remux.transfer(for: $0) }
-        if let cloud { next.received = max(next.received, cloud.received) }
+        let liveTransfer = Remux.liveTransfer(for: url)
+        if let liveTransfer { next.received = liveTransfer.received }
+        else if let cloud { next.received = max(next.received, cloud.received) }
         // HLS through the local proxy: it sees upstream bytes as they arrive.
-        let upstream = proxy?.stats.snapshot
+        let upstream = liveTransfer == nil ? proxy?.stats.snapshot : nil
         if let upstream { next.received = max(next.received, upstream.received) }
         history.append((now, next.received))
         history.removeAll { now.timeIntervalSince($0.date) > 5 }
@@ -2945,7 +3279,8 @@ import CoreAudio
             // The access log can report an infinite bitrate (crash d7b70a868820); skip it rather than show it.
             let media = max(0, last.averageVideoBitrate) + max(0, last.averageAudioBitrate)
             let indicated = last.indicatedBitrate
-            let current = media > 0 && media.isFinite ? media / 8 : (indicated > 0 && indicated.isFinite ? indicated / 8 : nil)
+            // A local live adapter advertises headroom for peaks, not the stream's actual network bitrate.
+            let current = media > 0 && media.isFinite ? media / 8 : (!Remux.isRemuxed(url) && indicated > 0 && indicated.isFinite ? indicated / 8 : nil)
             next.required = [current, transfer.required].compactMap { $0 }.min()
         }
         // The Mac plays HLS through a local proxy; name the real server instead.
@@ -2965,7 +3300,7 @@ import CoreAudio
         }
         if reopenIfSilent(item, received: next.received, channel: channel, url: url, generation: activeGeneration) { return false }
         if leaveIfStuck(item, received: next.received, required: next.required, channel: channel) { return false }
-        if !showsPicture || next.received == 0 { next.loaded = startEarlyIfKeepingUp(item, streamed: cloud != nil) }
+        if !showsPicture || next.received == 0 { next.loaded = startEarlyIfKeepingUp(item, streamed: cloud != nil && liveTransfer == nil) }
         if transfer.received == 0, transfer.loaded == 0, next.received > 0 || next.loaded > 0 { note(L10n.text("Receiving video from %@", Self.server(next.host))) }
         if let failure = next.failure, failure != transfer.failure { note(L10n.text("Trouble with %@ (%@), trying again", Self.server(next.host), failure)) }
         transfer = next
@@ -3039,6 +3374,9 @@ import CoreAudio
         return text
     }
     func stop() {
+        replaySeek?.cancel(); replaySeek = nil
+        replaySeekTarget = nil; replaySeekID = nil
+        replayOffset = 0
         countPlay(.abandoned); attempt = nil
         releaseSound()
         cancelSleepFade()
@@ -3051,7 +3389,7 @@ import CoreAudio
         }
         saveHistory()
         scrobble(.closed)
-        traktPlayback = nil; traktSession = TraktScrobbleSession()
+        traktPlayback = nil; traktSession = TraktScrobbleSession(); audiencePlayback = nil
         serverItem = nil; serverSession = MediaServerReportSession()
         discardUpcoming()
         upcomingAttempted = false; skipsToUpcoming = false; advanced = nil
@@ -3088,6 +3426,8 @@ import CoreAudio
         recoveryPause.clear()
         #if os(iOS)
         airPlayRelay?.cancel(); airPlayRelay = nil
+        airPlayRestore?.cancel(); airPlayRestore = nil; airPlayRestoreID = nil
+        wasOnAirPlay = false; restoreAfterAirPlay = false
         attached = nil; relayAddress = nil; relayedForAirPlay = nil
         #endif
         chat?.stop(); chat = nil
@@ -3097,8 +3437,10 @@ import CoreAudio
         sampler?.cancel(); sampler = nil
         transfer = Transfer(); steps = []
         error = nil; errorDetails = nil; errorSymbol = "play.slash.fill"; switchNotice = nil
-        if let proxy { Task { await proxy.stop() } }; proxy = nil
+        if let proxy { Task { await proxy.stop() } }
+        proxy = nil; proxyOrigin = nil; canRetryDirectHLS = false
         observation = nil
+        clearTimeline()
         tracksObservation = nil; observedAudioTracks = []
         timeObservation = nil
         muteObservation = nil
@@ -3137,6 +3479,7 @@ import CoreAudio
         case .ended: reportToServer(.ended, item: item)
         case .closed: reportToServer(.closed, item: item)
         }
+        reportToAudience(event, item: item)
         guard scrobblesToTrakt, Trakt.isAvailable, let playback = traktPlayback,
               let item = item ?? self.item, item.status == .readyToPlay else { return }
         let length = item.duration.seconds
@@ -3145,6 +3488,16 @@ import CoreAudio
         guard let progress = TraktScrobble.progress(position: time, duration: length),
               let action = traktSession.next(event, progress: progress) else { return }
         TraktScrobbler.shared.report(action, playback, progress: progress)
+    }
+
+    /// Shares that the viewer watches this title, in its audience (App/WatchAudience.swift): at a pause, the end or
+    /// closing (at most every two minutes while it plays on), once a little of it was watched.
+    private func reportToAudience(_ event: TraktScrobbleSession.Event, item: AVPlayerItem? = nil) {
+        guard event != .playing, let playback = audiencePlayback, let item = item ?? self.item, item.status == .readyToPlay else { return }
+        let length = item.duration.seconds
+        let time = event == .ended ? length : (pendingResume ?? item.currentTime().seconds)
+        guard let progress = TraktScrobble.progress(position: time, duration: length) else { return }
+        WatchAudienceReporter.shared.report(playback, progress: progress, final: event != .paused)
     }
 
     /// The video's TMDB match key, as the online intro and outro lookup uses it. Debug builds: `-qaTraktItem movie:603`
@@ -3234,6 +3587,7 @@ import CoreAudio
         bilibiliPart = channel.bilibiliPart
         traktSession = TraktScrobbleSession()
         traktPlayback = live || !scrobblesToTrakt || !Trakt.isAvailable ? nil : Self.traktPlayback(channel, key: skipMatchKey?(channel))
+        audiencePlayback = live || !scrobblesToTrakt ? nil : Self.traktPlayback(channel, key: skipMatchKey?(channel))
         serverSession = MediaServerReportSession()
         serverItem = live ? nil : MediaServerPlayback.item(for: channel.url)
         position = 0; duration = 0
@@ -3331,22 +3685,30 @@ import CoreAudio
 }
 
 extension PlaybackSession {
-    /// A catalog stream made ready for AVPlayer: past the plugin's proxy, at a cloud drive's CDN or a
-    /// saved download, and on the Mac through the local HLS adapter, which stops with the episode.
+    /// A catalog stream made ready for AVPlayer. Its HLS adapter, if any, stops with the episode.
     fileprivate struct Prepared {
         var url: URL
         /// A cloud drive's original in a container AVPlayer can't open (MKV, AVI, ...) that couldn't be repackaged.
         var matroska = false
         /// Every byte passes through the plugin runtime.
         var pluginProxy = false
-        #if os(macOS)
         var adapter: HLSProxy?
         /// The address `adapter` fetches.
         var adapterOrigin: URL?
-        #endif
+        var canRetryDirectHLS = false
+        /// A replay endpoint named as HLS whose actual response is a continuous transport stream.
+        var replayTransportStream = false
     }
 
-    fileprivate func prepare(_ channel: Channel) async throws -> Prepared {
+    private func adoptHLSAdapter(_ prepared: Prepared, channel: Channel, generation active: UUID) {
+        if let proxy, proxy !== prepared.adapter { Task { await proxy.stop() } }
+        proxy = prepared.adapter; proxyOrigin = prepared.adapterOrigin
+        canRetryDirectHLS = prepared.canRetryDirectHLS
+        if prepared.replayTransportStream { repackagedForPicture = true }
+        if let proxy { renewLive(proxy, channel: channel, generation: active) }
+    }
+
+    fileprivate func prepare(_ channel: Channel, liveChannel: Bool = false) async throws -> Prepared {
         #if os(tvOS)
         // An HDR refusal while the TV stayed in SDR says nothing once Match Dynamic Range is switched (and back).
         if Remux.refusesHDR || Remux.refusesDolbyVision, Self.refusedMatching != HDRDisplay.matching {
@@ -3504,26 +3866,55 @@ extension PlaybackSession {
             return prepared
         }
         #if os(macOS)
-        if address.pathExtension.lowercased() == "m3u8", ["http", "https"].contains(address.scheme), channel.url.scheme != DownloadLibrary.scheme {
+        let patience: HLSProxy.Patience? = .opening
+        #else
+        let patience: HLSProxy.Patience? = !liveChannel ? (AdSkip.enabled && !Self.airPlayRoute && CastRelay.airPlayReach(address) == .direct ? .adFiltering : channel.replay != nil ? .probe : nil) : nil
+        #endif
+        if let patience, prepared.url == address, address.pathExtension.lowercased() == "m3u8",
+           ["http", "https"].contains(address.scheme), channel.url.scheme != DownloadLibrary.scheme {
             let adapter = HLSProxy(headers: channel.headers.merging(CloudStreams.playlistHeaders(for: address) ?? [:]) { $1 })
-            do { prepared.url = try await adapter.start(url: address); prepared.adapter = adapter; prepared.adapterOrigin = address }
+            do {
+                let proxied = try await adapter.start(url: address, patience: patience)
+                #if !os(macOS)
+                if patience == .probe {
+                    // The probe was needed to identify continuous TS, but ad filtering is disabled.
+                    await adapter.stop()
+                } else {
+                    prepared.url = proxied; prepared.adapter = adapter; prepared.adapterOrigin = address
+                    prepared.canRetryDirectHLS = patience == .adFiltering
+                }
+                #else
+                prepared.url = proxied; prepared.adapter = adapter; prepared.adapterOrigin = address
+                prepared.canRetryDirectHLS = patience == .adFiltering
+                #endif
+            }
             catch let failure as HLSProxy.Failure {
-                // Not a playlist (an .m3u8 address that sends MPEG-TS, say): AVPlayer gets it as it is, as on iPhone.
-                Diagnostics.shared.record(.info, "player", "hls proxy skipped host=\(channel.url.host() ?? "-") \(failure.localizedDescription)")
+                if channel.replay != nil, failure == .notPlaylist("mpeg-ts") {
+                    // Some replay providers name a continuous transport stream .m3u8. AVPlayer may sit on its
+                    // sound for 30 seconds without reporting the range error, so adapt the detected bytes now.
+                    do {
+                        let stream = try await TSLive.open(address, headers: channel.headers)
+                        if Task.isCancelled { Remux.stop(stream); throw CancellationError() }
+                        // Some devices reject the explicit HLG variant before requesting any media. Replay
+                        // streams are opened afresh on every seek, so start with the compatible master while
+                        // retaining the original HEVC HDR metadata in the media itself.
+                        prepared.url = Remux.masterWithoutHLG(for: stream) ?? stream
+                        prepared.replayTransportStream = true
+                        Diagnostics.shared.record(.info, "player", "replay MPEG-TS adapted host=\(channel.url.host() ?? "-")")
+                    } catch {
+                        try Task.checkCancellation()
+                        Diagnostics.shared.failure("player", "replay MPEG-TS adaptation", error)
+                    }
+                } else {
+                    Diagnostics.shared.record(.info, "player", "hls proxy skipped host=\(channel.url.host() ?? "-") \(failure.localizedDescription)")
+                }
             }
             catch {
-                if !Task.isCancelled { Diagnostics.shared.record(.error, "player", "proxy failed host=\(channel.url.host() ?? "-") \(Self.describe(error))") }
-                throw error
+                try Task.checkCancellation()
+                guard patience == .adFiltering || patience == .probe else { throw error }
+                Diagnostics.shared.record(.info, "player", "hls proxy opening failed host=\(channel.url.host() ?? "-") \(Self.describe(error)); opening directly")
             }
         }
-        #else
-        // A video whose playlist carries spliced-in ads opens through the loader that cuts them (#567); any other plays as it is.
-        if prepared.url == address, address.pathExtension.lowercased() == "m3u8", ["http", "https"].contains(address.scheme),
-           channel.url.scheme != DownloadLibrary.scheme,
-           let routed = await AdSkip.route(address, headers: channel.headers.merging(CloudStreams.playlistHeaders(for: address) ?? [:]) { $1 }) {
-            prepared.url = routed
-        }
-        #endif
         return prepared
     }
 
@@ -3598,9 +3989,7 @@ extension PlaybackSession {
     /// The local HLS adapter, or repackager, of a stream that won't play after all.
     fileprivate static func stopAdapter(_ prepared: Prepared) {
         Remux.stop(prepared.url)
-        #if os(macOS)
         if let adapter = prepared.adapter { Task { await adapter.stop() } }
-        #endif
     }
 }
 
@@ -3741,18 +4130,14 @@ extension PlaybackSession {
         if let automatic { CloudStreams.stop(automatic); Remux.stop(automatic) }
         stopRescue(); rescueAttempt = PlaybackRescue.Attempt()
         rescueAttempt.ready = upcoming.item.status == .readyToPlay
-        if let proxy { Task { await proxy.stop() } }
-        #if os(macOS)
-        proxy = upcoming.prepared.adapter; proxyOrigin = upcoming.prepared.adapterOrigin
-        #else
-        proxy = nil
-        #endif
         detachItem(); observation = nil
         upcomingObservation = nil; upcomingTask = nil; self.upcoming = nil
         player.actionAtItemEnd = .pause
         generation = UUID()
         recoveryPause.clear()
         let activeGeneration = generation
+        lineReadyAt = nil; rung = nil; rungTried = false
+        adoptHLSAdapter(upcoming.prepared, channel: channel, generation: activeGeneration)
         transfer = Transfer(); steps = []
         catalogDanmaku.clear(); sourceDanmaku = []
         error = nil; errorDetails = nil; errorSymbol = "play.slash.fill"; switchNotice = nil; quality = nil
@@ -3770,6 +4155,8 @@ extension PlaybackSession {
         watch(upcoming.item, channel: channel, url: upcoming.prepared.url, generation: activeGeneration)
         #if os(iOS)
         airPlayRelay?.cancel(); airPlayRelay = nil
+        airPlayRestore?.cancel(); airPlayRestore = nil; airPlayRestoreID = nil
+        wasOnAirPlay = Self.airPlayRoute; restoreAfterAirPlay = false
         attached = (channel, upcoming.prepared.url, activeGeneration); relayedForAirPlay = nil
         followAirPlay()
         #endif
