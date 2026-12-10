@@ -1223,6 +1223,98 @@ def watch_now_eight_rows() -> bool:
     return True
 
 
+# Watch Now's category rows load one at a time per source (the 1.8.46 queue fix).
+#
+# Eight rows start together (Discover starts eight at once since the 1.8.44 sync),
+# and the plugin queue only holds two interactive calls: the rest are turned away
+# ("The plugin runtime is busy"), and PluginQueue.retrying's synchronized retries
+# collide again, so some rows never load (diagnostics 2026-12-10: 黄豆 3x, ONE 2x,
+# jar.queue "rejected busy" 43x). WatchNowRows.load chains each load onto the
+# previous load of the same source, so a source's rows load one after another.
+# Still eight rows, still starting with the heading; only the order changes.
+def watch_now_rows_serialize() -> bool:
+    """Watch Now category rows load one at a time per source, not eight at once."""
+    path = ROOT / "App/WatchNowTV.swift"
+    text = path.read_text(encoding="utf-8")
+    if "private var chains: [String: Task<Void, Never>] = [:]" in text:
+        return False
+    old_head = (
+        "@MainActor @Observable final class WatchNowRows {\n"
+        "    static let shared = WatchNowRows()\n"
+        "    struct Row { var videos: [Video]; var date: Date }\n"
+        "    private(set) var rows: [String: Row] = [:]\n"
+        "    @ObservationIgnored private var loading: Set<String> = []\n"
+    )
+    new_head = (
+        "@MainActor @Observable final class WatchNowRows {\n"
+        "    static let shared = WatchNowRows()\n"
+        "    struct Row { var videos: [Video]; var date: Date }\n"
+        "    private(set) var rows: [String: Row] = [:]\n"
+        "    @ObservationIgnored private var loading: Set<String> = []\n"
+        "    // One category load at a time per source: eight rows starting together hit the plugin\n"
+        "    // queue (two interactive slots) at once and get turned away (\"The plugin runtime is\n"
+        "    // busy\"), so a row loads only after the previous load of its source finished.\n"
+        "    @ObservationIgnored private var chains: [String: Task<Void, Never>] = [:]\n"
+    )
+    if old_head not in text:
+        raise SystemExit("App/WatchNowTV.swift: could not find WatchNowRows header")
+    text = text.replace(old_head, new_head, 1)
+    old_load = r"""    func load(category: String, client: CatalogClient) {
+        let key = Self.key(category: category, client: client)
+        if let row = rows[key], Date().timeIntervalSince(row.date) < 600 { return }
+        guard loading.insert(key).inserted else { return }
+        Task {
+            defer { loading.remove(key) }
+            do {
+                // Rows of one plugin source start together (Discover starts four at once), and its queue turns
+                // away calls past the few it holds: wait and ask again, or the row would be gone for ten minutes.
+                let page = try await PluginQueue.retrying { try await client.list(category: category, query: "", page: 1) }
+                var seen = Set<String>()
+                let videos = page.videos.filter { seen.insert($0.id).inserted }
+                if rows[key]?.videos != videos { rows[key] = Row(videos: videos, date: Date()) } else { rows[key]?.date = Date() }
+            } catch {
+                Diagnostics.shared.failure("catalog", "watch now row \(client.reportContext)", error)
+                // Keep covers already shown; a row that never loaded goes away.
+                if rows[key] == nil { rows[key] = Row(videos: [], date: Date()) }
+            }
+            if rows.count > 40, let oldest = rows.min(by: { $0.value.date < $1.value.date })?.key { rows[oldest] = nil }
+        }
+    }
+"""
+    new_load = r"""    func load(category: String, client: CatalogClient) {
+        let key = Self.key(category: category, client: client)
+        if let row = rows[key], Date().timeIntervalSince(row.date) < 600 { return }
+        guard loading.insert(key).inserted else { return }
+        // Chain onto the previous load of this source, so its rows load one after
+        // another instead of eight at once.
+        let sourceKey = "\(client.origin)|\(client.site.key)"
+        let previous = chains[sourceKey]
+        let task = Task<Void, Never> {
+            await previous?.value
+            defer { loading.remove(key) }
+            do {
+                // Retrying still covers a call the queue turns away, but with one load in
+                // flight per source there is nothing to turn away.
+                let page = try await PluginQueue.retrying { try await client.list(category: category, query: "", page: 1) }
+                var seen = Set<String>()
+                let videos = page.videos.filter { seen.insert($0.id).inserted }
+                if rows[key]?.videos != videos { rows[key] = Row(videos: videos, date: Date()) } else { rows[key]?.date = Date() }
+            } catch {
+                Diagnostics.shared.failure("catalog", "watch now row \(client.reportContext)", error)
+                // Keep covers already shown; a row that never loaded goes away.
+                if rows[key] == nil { rows[key] = Row(videos: [], date: Date()) }
+            }
+            if rows.count > 40, let oldest = rows.min(by: { $0.value.date < $1.value.date })?.key { rows[oldest] = nil }
+        }
+        chains[sourceKey] = task
+    }
+"""
+    if old_load not in text:
+        raise SystemExit("App/WatchNowTV.swift: could not find WatchNowRows.load")
+    text = text.replace(old_load, new_load, 1)
+    path.write_text(text, encoding="utf-8")
+    return True
+
 # BlackGold and Pink alternate icons are free for everyone (the 1.8.44 sync).
 # AppIcons.proOnly used to cover blackGold and pink; it now covers nothing, so the
 # picker shows them and nothing locks them. The icon art itself is upstream's.
@@ -1429,6 +1521,8 @@ if __name__ == "__main__":
     print(f"Library words added ({', '.join(words)})" if words else "Library words already there")
     print("Watch Now shows eight rows"
           if watch_now_eight_rows() else "Watch Now already shows eight rows")
+    print("Watch Now rows load one at a time per source"
+          if watch_now_rows_serialize() else "Watch Now rows already load one at a time per source")
     print("BlackGold and Pink icons are free"
           if free_app_icons() else "BlackGold and Pink icons already free")
     pro = remove_pro_dead_code()
