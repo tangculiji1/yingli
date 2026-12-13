@@ -54,7 +54,16 @@ struct MusicPlaylistMenu: View {
             }
             ForEach(store.playlists.playlists.filter { $0.id != excluding && $0.id != moving }) { playlist in
                 Button {
-                    if let moving { store.playlists.move(tracks, from: moving, to: playlist.id) } else { store.playlists.add(tracks, to: playlist.id) }
+                    if let moving {
+                        store.playlists.move(tracks, from: moving, to: playlist.id)
+                        if !tracks.isEmpty { MusicPlaylistToast.shared.show(L10n.text("Moved to “%@”", playlist.name)) }
+                    } else if !tracks.isEmpty {
+                        if store.playlists.add(tracks, to: playlist.id) > 0 {
+                            MusicPlaylistToast.shared.show(L10n.text("Added to “%@”", playlist.name))
+                        } else {
+                            MusicPlaylistToast.shared.show(L10n.text("Already in “%@”", playlist.name), symbol: "info.circle.fill")
+                        }
+                    }
                     done?()
                 } label: { Label(playlist.name, systemImage: "music.note.list") }
             }
@@ -111,8 +120,15 @@ private struct MusicPlaylistPromptHost: ViewModifier {
         guard let prompt = store.playlistPrompt else { return }
         switch prompt.kind {
         case .create(let tracks, let source):
-            store.playlists.create(name: name, fallback: L10n.text("Untitled Playlist"), tracks: tracks)
+            let created = store.playlists.create(name: name, fallback: L10n.text("Untitled Playlist"), tracks: tracks)
             if let source { store.playlists.remove(Set(tracks.map(\.id)), from: source) }
+            if !tracks.isEmpty {
+                if source == nil {
+                    MusicPlaylistToast.shared.show(L10n.text("Added to “%@”", created.name))
+                } else {
+                    MusicPlaylistToast.shared.show(L10n.text("Moved to “%@”", created.name))
+                }
+            }
         case .rename(let id):
             store.playlists.rename(id, to: name)
         }
@@ -182,7 +198,7 @@ struct MusicPlaylistsView: View {
                         HStack(spacing: MusicLayout.gap) {
                             PlaylistArtwork(playlist: playlist, size: MusicLayout.art)
                             VStack(alignment: .leading, spacing: 3) {
-                                Text(playlist.name).font(.headline).lineLimit(1).foregroundStyle(.primary)
+                                Text(ContentText.display(playlist.name)).font(.headline).lineLimit(1).foregroundStyle(.primary)
                                 Text(MusicCount.songs(playlist.tracks.count)).font(.subheadline).monospacedDigit().foregroundStyle(.secondary).lineLimit(1)
                             }
                             Spacer(minLength: 8)
@@ -194,7 +210,8 @@ struct MusicPlaylistsView: View {
                     .glassRow()
                     // On Apple TV, a long press.
                     .contextMenu {
-                        Button { store.music.play(MusicQueue(tracks: playlist.tracks, start: 0, source: playlist.name)) } label: {
+                        // In the order its page shows (#6236).
+                        Button { store.music.play(MusicQueue(tracks: playlist.tracks(in: store.playlists.order(for: playlist.id)), start: 0, source: playlist.name)) } label: {
                             Label(L10n.text("Play"), systemImage: "play.fill")
                         }
                         .disabled(playlist.tracks.isEmpty)
@@ -219,7 +236,8 @@ struct MusicPlaylistsView: View {
     }
 }
 
-/// One playlist: its songs in the order they were added, played as one list. A song leaves from its menu.
+/// One playlist: its songs in the order they were added (or newest first, #6236), played as one list. A song leaves
+/// from its menu.
 struct MusicPlaylistView: View {
     let id: String
     @Environment(Store.self) private var store
@@ -227,6 +245,10 @@ struct MusicPlaylistView: View {
     @State private var deleting = false
     /// Several songs at once (#2022): removed, moved to another playlist, queued or liked together.
     @State private var picker: MusicSongPicker
+    #if !os(tvOS)
+    /// Narrows a long playlist by title, artist or album (#5795), as Liked Songs does (#1854).
+    @State private var filter = ""
+    #endif
 
     init(id: String) {
         self.id = id
@@ -243,8 +265,14 @@ struct MusicPlaylistView: View {
 
     var body: some View {
         let playlist = store.playlists.playlist(id)
-        let tracks = playlist?.tracks ?? []
+        // As the page lists them, which is also the order Play, Shuffle's queue and the rest take (#6236).
+        let tracks = playlist?.tracks(in: store.playlists.order(for: id)) ?? []
         let title = playlist?.name ?? ""
+        #if os(tvOS)
+        let shown = tracks
+        #else
+        let shown = filter.isEmpty ? tracks : tracks.filter { $0.matches(filter) }
+        #endif
         ScrollView {
             LazyVStack(alignment: .leading, spacing: MusicLayout.rowSpacing) {
                 #if !os(tvOS)
@@ -265,16 +293,24 @@ struct MusicPlaylistView: View {
                 if tracks.isEmpty {
                     EmptyResults(symbol: "music.note.list", title: L10n.text("No Songs Yet"),
                                  message: L10n.text("Add a song from its menu with Add to Playlist."))
+                } else if shown.isEmpty {
+                    EmptyResults(symbol: "magnifyingglass", title: L10n.text("No Matching Songs"))
                 }
-                ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
-                    MusicTrackRow(track: track, picker: picker, pickable: tracks, removeFromPlaylist: { store.playlists.remove(track, from: id) }) {
-                        store.music.play(MusicQueue(tracks: tracks, start: index, source: title))
+                ForEach(shown) { track in
+                    MusicTrackRow(track: track, picker: picker, pickable: shown, removeFromPlaylist: { store.playlists.remove(track, from: id) }) {
+                        // The whole playlist stays the queue, even when the field narrows what shows: playing a song
+                        // found by searching goes on to its neighbours in the playlist.
+                        store.music.play(MusicQueue(tracks: tracks, start: tracks.firstIndex(of: track) ?? 0, source: title))
                     }
                 }
             }
             .glassRowInsets()
             .pageContainer()
         }
+        #if !os(tvOS)
+        // The same field the library pages use: pinned glass on iPhone and iPad, the toolbar's on the Mac.
+        .musicOwnSearch(text: $filter, prompt: L10n.text("Search Songs"))
+        #endif
         .screenBackdrop()
         .screenTitle(title)
         #if os(macOS)
@@ -284,7 +320,7 @@ struct MusicPlaylistView: View {
         #if os(tvOS)
         .onPlayPauseCommand { store.music.toggle() }
         #endif
-        .musicPickerBar(picker, tracks: tracks)
+        .musicPickerBar(picker, tracks: shown)
         #if DEBUG
         // `-qaSelect <n>` picks the first n songs, for screenshots.
         .task {
@@ -349,7 +385,19 @@ struct MusicPlaylistView: View {
                     .controlButton()
                 }
                 .disabled(tracks.isEmpty)
+                // Caches the whole playlist, as an album's page does (#5800).
+                MusicDownloadButton(tracks: tracks).controlButton()
                 Menu {
+                    // The page's order (#6236): the playlist's own, or the songs added last first. Adding still puts
+                    // songs at the end; this only changes how the page lists and plays them.
+                    Picker(selection: Binding(get: { store.playlists.order(for: id) }, set: { store.playlists.setOrder($0, for: id) })) {
+                        ForEach(MusicPlaylistOrder.allCases, id: \.self) { Label($0.name, systemImage: $0.symbol).tag($0) }
+                    } label: {
+                        Label(L10n.text("Sort By"), systemImage: "arrow.up.arrow.down")
+                    }
+                    .pickerStyle(.menu)
+                    .accessibilityIdentifier("music.playlist.order")
+                    Divider()
                     Button { store.music.addToUpNext(tracks) } label: {
                         Label(L10n.text("Add to Up Next"), systemImage: "text.line.last.and.arrowtriangle.forward")
                     }
@@ -389,6 +437,66 @@ struct MusicPlaylistView: View {
             }
             .fixedSize()
             .tvFocusSection()
+        }
+    }
+}
+
+/// Transient confirmation for adding/moving songs to a playlist (#5891).
+@MainActor
+@Observable
+final class MusicPlaylistToast {
+    static let shared = MusicPlaylistToast()
+    private(set) var message: String?
+    private(set) var symbol = "checkmark.circle.fill"
+    @ObservationIgnored private var task: Task<Void, Never>?
+
+    func show(_ message: String, symbol: String = "checkmark.circle.fill") {
+        self.message = message
+        self.symbol = symbol
+        AccessibilityNotification.Announcement(message).post()
+        task?.cancel()
+        task = Task {
+            try? await Task.sleep(for: .seconds(2.6))
+            guard !Task.isCancelled else { return }
+            self.message = nil
+        }
+    }
+}
+
+struct MusicPlaylistToastHost: ViewModifier {
+    var active = true
+    var bottomPadding: CGFloat = 24
+    private var toast: MusicPlaylistToast { .shared }
+    private var font: Font {
+        #if os(tvOS)
+        .callout.weight(.semibold)
+        #else
+        .subheadline.weight(.semibold)
+        #endif
+    }
+
+    func body(content: Content) -> some View {
+        content.overlay(alignment: .bottom) {
+            ZStack {
+                if active, let message = toast.message {
+                    Label(message, systemImage: toast.symbol)
+                        .font(font)
+                        .foregroundStyle(.white)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.8)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 520)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                        .background(.black.opacity(0.85), in: Capsule())
+                        .padding(.horizontal, 24)
+                        .padding(.bottom, bottomPadding)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+            }
+            .animation(.spring(duration: 0.35), value: toast.message)
         }
     }
 }
