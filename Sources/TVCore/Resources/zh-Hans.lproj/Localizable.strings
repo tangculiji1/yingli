@@ -360,7 +360,6 @@
 "Run Test" = "运行测试";
 "Check" = "检查";
 
-"The plugin exceeds 20 MB." = "插件超过 20 MB。";
 "Components prepared: %lld · reused: %lld" = "已准备 %lld 个组件 · 已复用 %lld 个";
 "Checking saved plugin…" = "正在检查本地插件…";
 "Downloading plugin…" = "正在下载插件…";
@@ -518,6 +517,10 @@
 "The server closed the connection early." = "服务器提前断开了连接。";
 "Not enough storage: this needs %@ more, and %@ is free." = "存储空间不足：还需要 %@，当前可用 %@。";
 "Offline Cache" = "离线缓存";
+"Delete Cached Items After" = "自动删除早于此时长的缓存";
+"Never" = "永不";
+"%lld days" = "%lld 天";
+"Cached items older than the chosen age are deleted when the app opens; downloads still in the queue are kept." = "打开 App 时，超过此时长的缓存会被删除；仍在队列中的下载会保留。";
 "Portrait Playback for Offline Downloads" = "离线缓存竖屏播放";
 "Downloaded videos open in portrait in the standalone player. Online videos and Live TV keep their current orientation." = "独立播放器会以竖屏打开已下载的视频；在线点播和直播的方向不受影响。";
 "This cached video is no longer on this device." = "此缓存已不在本设备上。";
@@ -541,6 +544,7 @@
 "Pause All" = "全部暂停";
 "Videos" = "视频";
 "Cancel All" = "全部取消";
+"Cancel all %lld cached items?" = "取消全部 %lld 个缓存任务？";
 "Retry All" = "全部重试";
 "%@ left" = "剩余 %@";
 "Storage" = "存储空间";
@@ -648,6 +652,8 @@
 "Choose many sources at once, or a whole subscription." = "一次选择多个源，或整个订阅。";
 "Ticked sources are shown. Hidden sources stay out of Watch Now and search." = "勾选的源会显示。已隐藏的源不会出现在“现在观看”和搜索中。";
 "Show All Sources" = "显示全部源";
+"Hide All Sources" = "隐藏全部源";
+"Hide all %lld sources?" = "隐藏全部 %lld 个源？";
 "Show All" = "全部显示";
 "Hide All" = "全部隐藏";
 "Pinned Sources" = "置顶点播源";
@@ -1125,6 +1131,7 @@
 "Start Speed" = "默认倍速";
 "Each new title starts at this speed. A speed you pick in the player is remembered for that title and its episodes." = "每部新的影片都以此倍速开始播放。在播放器中选的倍速会为这部影片记住，之后播放它的剧集也用这个倍速。";
 "Touch and hold the video to play at this speed. Slide sideways to change it, or slide down to keep it after you let go." = "长按视频画面以此速度播放。按住时左右滑动可调整倍速，向下滑动可在松手后保持。";
+"Hold the right arrow key to play at this speed." = "按住右方向键以此速度播放。";
 "Slide sideways to change the speed, or down to keep it" = "左右滑动调整倍速，向下滑动锁定";
 "Slowed down to keep up with the connection" = "网速跟不上，已自动降低倍速";
 "This video plays at up to %@" = "此视频最快只能 %@ 播放";
@@ -1226,6 +1233,7 @@
 "Finding the live stream" = "正在查找直播流";
 "Getting the file from the drive" = "正在从网盘获取文件";
 "Repackaging the video for this device" = "正在为此设备转封装视频";
+"Reading the video" = "正在读取视频";
 "Preparing the cached video for this device · %lld%%" = "正在为这台设备整理已缓存的视频 · %lld%%";
 "Opening the cached video" = "正在打开已缓存的视频";
 "Connecting to %@" = "正在连接 %@";
@@ -1623,6 +1631,7 @@
 "p. %d" = "第 %d 页";
 
 "The site is limiting requests right now. Wait a minute, then try again." = "网站正在限制访问频率，请稍等一分钟后再试。";
+"Could not establish a secure connection to this source. Check your network or proxy and try again; if this is a jsDelivr repository address, try another mirror domain." = "无法与该源建立安全连接。请检查网络或代理后重试；如果是 jsDelivr 仓库地址，可换一个镜像域名。";
 "The site asked to slow down. Continuing in %d s…" = "网站要求放慢请求，%d 秒后继续…";
 "Browse Comics" = "浏览漫画";
 "Add comic sources under Sources › Comic Sources to read comics here." = "在 点播源 › 漫画源 中添加漫画源后，即可在这里看漫画。";
@@ -1769,6 +1778,7 @@
 "Enter an address that starts with http:// or https://." = "请输入以 http:// 或 https:// 开头的地址。";
 "Subtitle Files" = "字幕文件";
 "Secondary Subtitles" = "副字幕";
+"Player Engine" = "播放内核";
 "Add Secondary Subtitles from Address" = "从网址添加副字幕";
 "Search Secondary Subtitles" = "搜索副字幕";
 "%@ (loading)" = "%@（加载中）";
@@ -1935,6 +1945,8 @@
 "System Language" = "系统语言";
 "Restart Now" = "立即重新启动";
 "Restart Yingxia to use the new language." = "重新启动映匣后即可使用新语言。";
+"Show Source Text in the App's Script" = "来源文字跟随界面简繁";
+"Titles, synopses and other text from sources are converted between Simplified and Traditional Chinese to match the app's language." = "将来源提供的片名、简介等文字转换为与界面语言一致的简体或繁体中文。";
 
 /* Live plugins */
 "%@ couldn't be downloaded." = "无法下载 %@。";
@@ -2507,6 +2519,9 @@
 "Released %@" = "发行于 %@";
 "My Playlists" = "我的歌单";
 "Add to Playlist" = "添加到歌单";
+"Added to “%@”" = "已添加到“%@”";
+"Already in “%@”" = "已在“%@”中";
+"Moved to “%@”" = "已移到“%@”";
 "New Playlist" = "新建歌单";
 "Remove from Playlist" = "从歌单中移除";
 "Delete Playlist" = "删除歌单";
@@ -2516,6 +2531,7 @@
 "No Playlists" = "还没有歌单";
 "Make a playlist here, or from a song's menu with Add to Playlist." = "在这里新建歌单，或在歌曲的菜单里选“添加到歌单”。";
 "No Songs Yet" = "还没有歌曲";
+"Search Songs" = "搜索歌曲";
 "Add a song from its menu with Add to Playlist." = "在歌曲的菜单里选“添加到歌单”来添加歌曲。";
 "Rename" = "重命名";
 "Create" = "创建";
@@ -3366,6 +3382,7 @@
 "Each source is asked for its home page, %lld at a time. Sources that fail or don't answer in time are listed here; nothing is hidden unless you choose to." = "依次请求每个源的首页，每次 %lld 个。请求失败或超时未响应的源会列在这里；除非你选择隐藏，不会隐藏任何源。";
 "Not checked yet" = "尚未检测";
 "No answer in %lld seconds" = "%lld 秒内无响应";
+"Respond Within" = "响应时限";
 "Close Yingxia and open it again to use the new language." = "关闭映匣后重新打开，即可使用新语言。";
 
 /* Plex sign-in with a link code (#3658) */
@@ -3396,6 +3413,7 @@
 "Plain" = "简洁";
 "Capsules" = "胶囊";
 "Colorful" = "多彩";
+"Badges" = "徽章";
 "Hardware Decoding" = "硬件解码";
 "Dynamic Range" = "动态范围";
 "Video Format" = "视频格式";
@@ -3577,6 +3595,9 @@
 "Adding to the playlist…" = "正在加入歌单…";
 "Added to the playlist" = "加入了歌单";
 
+"CarPlay Long Lines" = "CarPlay 长歌词";
+"Scrolling" = "滚动";
+"Full Line" = "整行";
 /* Music library: several songs at once, liked artists, Liked Songs order */
 "New Playlist…" = "新建歌单…";
 "Move to Playlist" = "移到歌单";
@@ -3585,6 +3606,7 @@
 "Delete %lld Songs" = "删除 %lld 首歌曲";
 "This playlist was made on another device with more songs than iCloud can carry, so only its name came here. Songs added here stay on this device." = "这个歌单建在另一台设备上，歌曲多到 iCloud 放不下，所以只同步了名称。在这里加入的歌曲只保存在这台设备上。";
 "Date Added" = "添加日期";
+"Custom Order" = "自定顺序";
 "Unknown Artist" = "未知艺人";
 "Unknown Album" = "未知专辑";
 "All Artists" = "所有艺人";
@@ -3799,3 +3821,151 @@
 "Show History on My Profile" = "在个人资料中显示观看记录";
 "People who open your profile see the titles you watched. With this off they don't, though you still show in each title's audience." = "别人打开你的个人资料时能看到你看过的作品。关闭后就看不到了，但你仍会出现在各作品的观众里。";
 "%@ keeps their watch history private." = "%@ 未公开观看记录。";
+"Badge Pack" = "徽章包";
+"Badge Pack URL" = "徽章包地址";
+"A badge pack is a JSON file of patterns and pictures, as UZN and Rex use. Its badges show in place of the tags when the style above is Badges." = "徽章包是一个包含匹配规则和图片的 JSON 文件，格式与 UZN、Rex 相同。上面的样式选“徽章”时，徽章会代替标签显示。";
+"This badge pack can't be read." = "无法读取此徽章包。";
+"%@ badges" = "%@ 个徽章";
+
+/* Recommendations and sharing (App/RecommendationShare.swift) */
+"Recommend" = "推荐";
+"Recommends" = "推荐";
+"Why should people watch it?" = "为什么值得一看？";
+"Update Note" = "更新推荐语";
+"Share Link" = "分享链接";
+"Share Image" = "分享图片";
+"Remove Recommendation" = "移除推荐";
+"Recommended on your profile. Share it with a link or as a picture." = "已推荐到你的主页。可以用链接或图片分享出去。";
+"Your recommendation shows on your profile, with your name and picture. Anyone with its link can see it." = "你的推荐会连同名字和头像显示在你的主页上。任何拿到链接的人都能看到。";
+"Recommended on Yingxia" = "在映匣上的推荐";
+"Watch it with Yingxia" = "用映匣观看";
+"Scan to open" = "扫码打开";
+"Watch History" = "观看记录";
+"Recommendations: %lld" = "推荐：%lld";
+"Share Profile" = "分享主页";
+"View My Profile" = "查看我的主页";
+"Anyone with the link sees your name, picture and recommendations, and the titles you watched while Show History on My Profile is on." = "任何拿到链接的人都能看到你的名字、头像和推荐；开启“在个人资料中显示观看记录”时，还能看到你看过的作品。";
+"Report Note" = "举报推荐语";
+"Report this note?" = "举报这条推荐语？";
+"Report it if it's spam, abusive, or not about the title." = "如果它是垃圾信息、恶意内容或与作品无关，请举报。";
+"Reported. Thanks, we'll take a look." = "已举报。谢谢，我们会查看。";
+"The note is too long. Keep it under %lld characters." = "推荐语太长了，请控制在 %lld 字以内。";
+"Notes can't have links or web addresses." = "推荐语里不能有链接或网址。";
+"Couldn't save this recommendation." = "无法保存这条推荐。";
+"Subscriptions are refreshing — profile switching will be available when it finishes." = "订阅正在刷新，完成后即可切换用户。";
+/* Auto Update Subscriptions (#5736) */
+"Auto Update Subscriptions" = "自动更新订阅";
+"On Launch" = "启动时";
+"Every Day" = "每天";
+"Every 3 Days" = "每 3 天";
+"Every 7 Days" = "每 7 天";
+"%@ and %@" = "%@和%@";
+"%@ asked for your drive account. Sources in this subscription that get it can use your account. You can revoke this in Cloud Drive Accounts." = "“%@”请求使用你的网盘账号。允许后，此订阅中的插件源可以使用你的账号。你可以在“网盘账号”中随时撤销。";
+"Allow “%@” to Use Your %@ Sign-In?" = "允许“%@”使用你的%@登录信息吗？";
+"Subscription Access" = "订阅访问权限";
+"A source asks the first time it reads a drive sign-in, and the answer applies to its whole subscription. Revoke an answer to be asked again." = "插件源首次读取网盘登录信息时会询问你，你的选择适用于整个订阅。撤销后会再次询问。";
+"Revoke" = "撤销";
+"Allowed: %@" = "已允许：%@";
+"Not Allowed: %@" = "未允许：%@";
+"Source Variables" = "插件源变量";
+"All Subscriptions" = "所有订阅";
+"Python and JavaScript sources read these with ENV, a site's cookie say. A value for one subscription replaces one for all, and either replaces a drive sign-in of the same name. JAR sources don't read them." = "Python 和 JavaScript 插件源通过 ENV 读取这些值，例如网站的 Cookie。单个订阅的值会覆盖所有订阅的值，两者都会覆盖同名的网盘登录信息。JAR 插件源不会读取。";
+"No subscription has Python or JavaScript sources." = "没有订阅包含 Python 或 JavaScript 插件源。";
+"%lld sent to sources" = "向插件源提供 %lld 项";
+"Sources from this subscription read these with ENV. Drive sign-ins go only where you allow them; a source asks the first time it reads one." = "此订阅中的插件源通过 ENV 读取这些值。网盘登录信息只提供给你允许的订阅；插件源首次读取时会询问你。";
+"Drive Access" = "网盘访问权限";
+"%@ sign-in" = "%@登录信息";
+"Replaced by your own value" = "已被你设置的值覆盖";
+"Not sent" = "不提供";
+"Ask First" = "先询问";
+"This Subscription" = "此订阅";
+"Replaced by this subscription's value" = "已被此订阅的值覆盖";
+"Add Variable" = "添加变量";
+"Sources ask ENV for it by this name, for example quark_cookie or bili_cookie. A drive's name replaces that drive's sign-in." = "插件源通过这个名称从 ENV 读取，例如 quark_cookie 或 bili_cookie。使用网盘的名称会替代该网盘的登录信息。";
+"Value" = "值";
+"For %@ only." = "仅用于“%@”。";
+"For every subscription." = "用于所有订阅。";
+"A name can use letters, digits, _, - and ., up to 64 of them." = "名称可使用字母、数字、_、- 和 .，最多 64 个字符。";
+"%@ already has a value here." = "%@ 已在此处设置了值。";
+"Cookies and sign-ins for sources" = "提供给插件源的 Cookie 和登录信息";
+"Variables" = "变量";
+"Popular on Yingxia" = "映匣热播";
+"Most Commented on Yingxia" = "映匣热评";
+"This private script can't be opened by this version of Yingxia. Update the app and try again." = "当前版本的影匣无法打开这个私有脚本。请更新 App 后重试。";
+"This private script is damaged, or was changed after it was encrypted." = "这个私有脚本已损坏，或在加密后被改动过。";
+/* Show Who Watched (#5976) */
+"Show Who Watched" = "显示观看者";
+"Shows the faces of people who watched a title on Discover covers. Turn off to hide them there; a title's own page still lists who watched." = "在发现页的封面上显示看过该作品的人的头像。关闭后封面上不再显示，作品详情页仍可查看观看者。";
+/* What the feedback page sends (#6010) */
+"Also sent with your feedback: the diagnostic log (only the developer sees it), and the subscription list and recently played shown under Included Details (they appear in the public issue). To leave them out, turn off Included Details and Attach Diagnostic Log before you send." = "这条反馈还会一并发送：诊断日志（仅开发者可见），以及“附带信息”中显示的订阅列表和最近播放记录（会出现在公开的 Issue 中）。如果不想发送，请在发送前关闭“附带信息”和“附带诊断日志”。";
+"Copy Title" = "拷贝标题";
+/* Novel reader: Read Aloud (Kokoro voice) */
+"Read Aloud" = "朗读";
+"Read Aloud from Here" = "从这里朗读";
+"Press and hold a sentence to read from there." = "长按任意一句，从那里开始朗读。";
+"Starts after the download" = "下载完成后开始";
+"Preparing the voice…" = "正在准备语音…";
+"Stops at %@" = "将于 %@ 停止";
+"Stops at the chapter's end" = "本章读完后停止";
+"Reading" = "正在朗读";
+"Previous Sentence" = "上一句";
+"Next Sentence" = "下一句";
+"Stop Reading Aloud" = "停止朗读";
+"Voice" = "声音";
+"Women" = "女声";
+"Men" = "男声";
+"Female %lld" = "女声 %lld";
+"Male %lld" = "男声 %lld";
+"English · %@" = "英语 · %@";
+"System Voice" = "系统语音";
+"Use System Voice" = "使用系统语音";
+"%lld Minutes" = "%lld 分钟";
+"End of Chapter" = "本章结束时";
+"Natural Voice" = "自然人声";
+"Kokoro reads in a natural voice, right on this device. It downloads once (%@)." = "Kokoro 在本机用自然的人声朗读，无需联网。只需下载一次（%@）。";
+"Download Voice" = "下载语音";
+"The voice model isn't downloaded." = "语音模型尚未下载。";
+"The voice model couldn't be loaded." = "无法加载语音模型。";
+"The voice model isn't available." = "语音模型暂不可用。";
+"Simultaneous Searches" = "同时搜索数";
+"%@ (Default)" = "%@（默认）";
+"Restore Defaults" = "恢复默认";
+"How many sources of each kind are searched at once. More finds results sooner, but uses more memory and network." = "每种源同时搜索几个。越多结果出得越快，但更占内存和网络。";
+/* Encrypt a Script: private scripts made in the app (#6264) */
+"Encrypt a Script" = "加密脚本";
+"Make a private script (.yxpy, .yxjs) from a Python or JavaScript spider, to share." = "把 Python 或 JavaScript 爬虫做成私有脚本（.yxpy、.yxjs）来分享。";
+"Turn a Python (.py) or JavaScript (.js) spider into a private script that only Yingxia opens. Share the new file, or upload it and point the source's api at it." = "把 Python（.py）或 JavaScript（.js）爬虫变成只有影匣能打开的私有脚本。可以直接分享新文件，也可以把它上传，再把来源的 api 指向它。";
+"Choose a Script…" = "选择脚本…";
+"Choose Another Script…" = "选择其他脚本…";
+"Only the script file itself is encrypted: modules it imports load as plain files. CatPaw bundles, JAR spiders and plugins made of several files can't be private scripts." = "只有脚本文件本身会被加密，它导入的模块仍以普通文件加载。CatPaw 包、JAR 爬虫和由多个文件组成的插件无法做成私有脚本。";
+"Save to Files…" = "存储到“文件”…";
+"Save…" = "存储…";
+"Saved." = "已存储。";
+"Keep the original file: a private script can't be turned back into it." = "请保留原文件：私有脚本无法再变回原文件。";
+"This file is already a private script." = "这个文件已经是私有脚本。";
+"Choose a Python (.py) or JavaScript (.js) script." = "请选择 Python（.py）或 JavaScript（.js）脚本。";
+"This file is empty, or isn't a script in plain text." = "这个文件是空的，或者不是纯文本脚本。";
+/* RSS feeds (#6035) */
+"Added the RSS feed “%@” (%lld articles). Read it in RSS." = "已添加 RSS 订阅“%@”（%lld 篇文章）。在“RSS”中阅读。";
+"“%@” is already added; its articles were refreshed." = "“%@”已添加，文章已刷新。";
+"Added %lld RSS feeds from this list. Read them in RSS." = "已从该列表添加 %lld 个 RSS 订阅。在“RSS”中阅读。";
+"Added %lld RSS feeds from this list; %lld were already added. Read them in RSS." = "已从该列表添加 %lld 个 RSS 订阅，另有 %lld 个此前已添加。在“RSS”中阅读。";
+"This address is now an RSS feed. Add it again to read it in RSS." = "该地址现在是 RSS 订阅。重新添加即可在“RSS”中阅读。";
+"This address is now a list of RSS feeds (OPML). Add it again to import them." = "该地址现在是 RSS 订阅列表（OPML）。重新添加即可导入。";
+/* RSS section (#6035) */
+"RSS" = "RSS";
+"All Feeds" = "全部订阅";
+"No RSS Feeds Yet" = "还没有 RSS 订阅";
+"Paste an RSS or Atom feed address, or an OPML list, in Add a Source." = "在“添加源”中粘贴 RSS 或 Atom 订阅地址，或 OPML 列表。";
+"No Articles Yet" = "还没有文章";
+"Articles from your feeds appear here after they refresh." = "订阅刷新后，文章会出现在这里。";
+"Mark All as Read" = "全部标为已读";
+"Remove Feed" = "移除订阅";
+"Its saved articles and read state are removed too." = "其已保存的文章和已读状态也会一并移除。";
+"Open Original Article" = "打开原文";
+"Original Article" = "原文";
+"This article has no text in the feed." = "该订阅中没有这篇文章的正文。";
+"Untitled Article" = "无标题文章";
+"Unread" = "未读";
+"%lld feeds could not be refreshed; their saved articles stay." = "%lld 个订阅刷新失败，继续使用已保存的文章。";
+"“%@” could not be refreshed; its saved articles stay." = "“%@”刷新失败，继续使用已保存的文章。";

@@ -360,7 +360,6 @@
 "Run Test" = "テストを実行";
 "Check" = "確認";
 
-"The plugin exceeds 20 MB." = "プラグインが20 MBを超えています。";
 "Components prepared: %lld · reused: %lld" = "準備済み %lld 個・再利用 %lld 個";
 "Checking saved plugin…" = "保存済みプラグインを確認中…";
 "Downloading plugin…" = "プラグインをダウンロード中…";
@@ -518,6 +517,10 @@
 "The server closed the connection early." = "サーバーが接続を途中で切断しました。";
 "Not enough storage: this needs %@ more, and %@ is free." = "空き容量が足りません：あと %@ 必要ですが、空きは %@ です。";
 "Offline Cache" = "オフラインキャッシュ";
+"Delete Cached Items After" = "次の期間より古いキャッシュを削除";
+"Never" = "なし";
+"%lld days" = "%lld 日";
+"Cached items older than the chosen age are deleted when the app opens; downloads still in the queue are kept." = "アプリを開いたとき、選択した期間より古いキャッシュは削除されます。待機中のダウンロードは残ります。";
 "Portrait Playback for Offline Downloads" = "オフライン保存した動画を縦向きで再生";
 "Downloaded videos open in portrait in the standalone player. Online videos and Live TV keep their current orientation." = "ダウンロードした動画は独立プレーヤーで縦向きに開きます。オンライン動画とライブ配信の向きは変わりません。";
 "This cached video is no longer on this device." = "このキャッシュはこのデバイスにありません。";
@@ -541,6 +544,7 @@
 "Pause All" = "すべて一時停止";
 "Videos" = "ビデオ";
 "Cancel All" = "すべてキャンセル";
+"Cancel all %lld cached items?" = "キャッシュ %lld 件をすべてキャンセルしますか？";
 "Retry All" = "すべて再試行";
 "%@ left" = "残り %@";
 "Storage" = "ストレージ";
@@ -648,6 +652,8 @@
 "Choose many sources at once, or a whole subscription." = "複数のソースや配信設定全体をまとめて選べます。";
 "Ticked sources are shown. Hidden sources stay out of Watch Now and search." = "チェックしたソースが表示されます。非表示のソースは「今すぐ観る」と検索に表示されません。";
 "Show All Sources" = "すべてのソースを表示";
+"Hide All Sources" = "すべてのソースを非表示";
+"Hide all %lld sources?" = "すべての %lld 件のソースを非表示にしますか？";
 "Show All" = "すべて表示";
 "Hide All" = "すべて隠す";
 "Pinned Sources" = "固定したソース";
@@ -1122,6 +1128,7 @@
 "Start Speed" = "再生開始速度";
 "Each new title starts at this speed. A speed you pick in the player is remembered for that title and its episodes." = "新しい作品はこの速度で再生を始めます。プレーヤーで選んだ速度は作品ごとに記憶され、そのエピソードもその速度で再生されます。";
 "Touch and hold the video to play at this speed. Slide sideways to change it, or slide down to keep it after you let go." = "動画を長押しするとこの速度で再生します。押したまま左右にスライドすると速度を変更、下にスライドすると指を離しても維持します。";
+"Hold the right arrow key to play at this speed." = "右矢印キーを押し続けるとこの速度で再生します。";
 "Slide sideways to change the speed, or down to keep it" = "左右にスライドで速度を変更、下にスライドで固定";
 "Slowed down to keep up with the connection" = "通信速度に合わせて速度を下げています";
 "This video plays at up to %@" = "この動画は最大 %@ で再生されます";
@@ -1223,6 +1230,7 @@
 "Finding the live stream" = "ライブ配信を探しています";
 "Getting the file from the drive" = "ドライブからファイルを取得しています";
 "Repackaging the video for this device" = "このデバイス向けに動画を変換しています";
+"Reading the video" = "動画を読み込んでいます";
 "Preparing the cached video for this device · %lld%%" = "このデバイス用にキャッシュを準備しています · %lld%%";
 "Opening the cached video" = "保存したキャッシュを開いています";
 "Connecting to %@" = "%@ に接続しています";
@@ -1620,6 +1628,7 @@
 "p. %d" = "%d ページ";
 
 "The site is limiting requests right now. Wait a minute, then try again." = "サイトが現在アクセスを制限しています。少し待ってからもう一度お試しください。";
+"Could not establish a secure connection to this source. Check your network or proxy and try again; if this is a jsDelivr repository address, try another mirror domain." = "このソースへの安全な接続を確立できませんでした。ネットワークまたはプロキシを確認して再試行してください。jsDelivr リポジトリのアドレスの場合は、別のミラードメインをお試しください。";
 "The site asked to slow down. Continuing in %d s…" = "サイトからアクセスを控えるよう求められました。%d 秒後に続行します…";
 "Browse Comics" = "マンガを探す";
 "Add comic sources under Sources › Comic Sources to read comics here." = "配信ソース › コミックソース でソースを追加すると、ここで漫画を読めます。";
@@ -1766,6 +1775,7 @@
 "Enter an address that starts with http:// or https://." = "http:// または https:// で始まるアドレスを入力してください。";
 "Subtitle Files" = "字幕ファイル";
 "Secondary Subtitles" = "第2字幕";
+"Player Engine" = "再生エンジン";
 "Add Secondary Subtitles from Address" = "アドレスから第2字幕を追加";
 "Search Secondary Subtitles" = "第2字幕を検索";
 "%@ (loading)" = "%@（読み込み中）";
@@ -1932,6 +1942,8 @@
 "System Language" = "システム言語";
 "Restart Now" = "今すぐ再起動";
 "Restart Yingxia to use the new language." = "新しい言語は映匣を再起動すると反映されます。";
+"Show Source Text in the App's Script" = "ソースのテキストをアプリの字体で表示";
+"Titles, synopses and other text from sources are converted between Simplified and Traditional Chinese to match the app's language." = "ソースのタイトルやあらすじなどを、アプリの言語に合わせて中国語の簡体字と繁体字の間で変換します。";
 
 /* Live plugins */
 "%@ couldn't be downloaded." = "%@ をダウンロードできませんでした。";
@@ -2504,6 +2516,9 @@
 "Released %@" = "%@ リリース";
 "My Playlists" = "マイプレイリスト";
 "Add to Playlist" = "プレイリストに追加";
+"Added to “%@”" = "「%@」に追加しました";
+"Already in “%@”" = "「%@」に追加済みです";
+"Moved to “%@”" = "「%@」に移動しました";
 "New Playlist" = "新規プレイリスト";
 "Remove from Playlist" = "プレイリストから削除";
 "Delete Playlist" = "プレイリストを削除";
@@ -2513,6 +2528,7 @@
 "No Playlists" = "プレイリストはありません";
 "Make a playlist here, or from a song's menu with Add to Playlist." = "ここで作成するか、曲のメニューの「プレイリストに追加」から作成できます。";
 "No Songs Yet" = "曲はまだありません";
+"Search Songs" = "曲を検索";
 "Add a song from its menu with Add to Playlist." = "曲のメニューの「プレイリストに追加」から追加できます。";
 "Rename" = "名称変更";
 "Create" = "作成";
@@ -3366,6 +3382,7 @@
 "Each source is asked for its home page, %lld at a time. Sources that fail or don't answer in time are listed here; nothing is hidden unless you choose to." = "各ソースのホームページを %lld 件ずつ問い合わせます。失敗したソースや時間内に応答しないソースがここに表示されます。選ばない限り、何も隠されません。";
 "Not checked yet" = "まだチェックしていません";
 "No answer in %lld seconds" = "%lld 秒以内に応答なし";
+"Respond Within" = "応答の制限時間";
 "Close Yingxia and open it again to use the new language." = "新しい言語は映匣を閉じて開き直すと反映されます。";
 
 /* Plex sign-in with a link code (#3658) */
@@ -3396,6 +3413,7 @@
 "Plain" = "シンプル";
 "Capsules" = "カプセル";
 "Colorful" = "カラフル";
+"Badges" = "バッジ";
 "Hardware Decoding" = "ハードウェアデコード";
 "Dynamic Range" = "ダイナミックレンジ";
 "Video Format" = "ビデオ形式";
@@ -3577,6 +3595,9 @@
 "Adding to the playlist…" = "プレイリストに追加しています…";
 "Added to the playlist" = "プレイリストに追加しました";
 
+"CarPlay Long Lines" = "CarPlay 長い歌詞";
+"Scrolling" = "スクロール";
+"Full Line" = "全文";
 /* Music library: several songs at once, liked artists, Liked Songs order */
 "New Playlist…" = "新規プレイリスト…";
 "Move to Playlist" = "プレイリストに移動";
@@ -3585,6 +3606,7 @@
 "Delete %lld Songs" = "%lld 曲を削除";
 "This playlist was made on another device with more songs than iCloud can carry, so only its name came here. Songs added here stay on this device." = "このプレイリストは別のデバイスで作成され、iCloud で送れる曲数を超えているため、名前だけが同期されました。ここで追加した曲はこのデバイスにのみ保存されます。";
 "Date Added" = "追加日";
+"Custom Order" = "カスタム順";
 "Unknown Artist" = "不明なアーティスト";
 "Unknown Album" = "不明なアルバム";
 "All Artists" = "すべてのアーティスト";
@@ -3799,3 +3821,151 @@
 "Show History on My Profile" = "プロフィールに視聴履歴を表示";
 "People who open your profile see the titles you watched. With this off they don't, though you still show in each title's audience." = "あなたのプロフィールを開いた人は、あなたが視聴した作品を見られます。オフにすると見られなくなりますが、各作品の視聴者には引き続き表示されます。";
 "%@ keeps their watch history private." = "%@ さんは視聴履歴を非公開にしています。";
+"Badge Pack" = "バッジパック";
+"Badge Pack URL" = "バッジパックの URL";
+"A badge pack is a JSON file of patterns and pictures, as UZN and Rex use. Its badges show in place of the tags when the style above is Badges." = "バッジパックは、パターンと画像をまとめた JSON ファイルです（UZN や Rex と同じ形式）。上のスタイルで「バッジ」を選ぶと、タグの代わりにバッジが表示されます。";
+"This badge pack can't be read." = "このバッジパックを読み込めません。";
+"%@ badges" = "バッジ %@ 個";
+
+/* Recommendations and sharing (App/RecommendationShare.swift) */
+"Recommend" = "おすすめする";
+"Recommends" = "おすすめ";
+"Why should people watch it?" = "おすすめの理由は？";
+"Update Note" = "コメントを更新";
+"Share Link" = "リンクを共有";
+"Share Image" = "画像を共有";
+"Remove Recommendation" = "おすすめを取り消す";
+"Recommended on your profile. Share it with a link or as a picture." = "プロフィールでおすすめしました。リンクか画像で共有できます。";
+"Your recommendation shows on your profile, with your name and picture. Anyone with its link can see it." = "おすすめは名前と写真とともにプロフィールに表示されます。リンクを知っている人は誰でも見られます。";
+"Recommended on Yingxia" = "映匣でのおすすめ";
+"Watch it with Yingxia" = "映匣で観る";
+"Scan to open" = "スキャンして開く";
+"Watch History" = "視聴履歴";
+"Recommendations: %lld" = "おすすめ：%lld";
+"Share Profile" = "プロフィールを共有";
+"View My Profile" = "自分のプロフィールを見る";
+"Anyone with the link sees your name, picture and recommendations, and the titles you watched while Show History on My Profile is on." = "リンクを知っている人は、あなたの名前、写真、おすすめを見られます。「プロフィールに視聴履歴を表示」がオンのときは、視聴した作品も見られます。";
+"Report Note" = "コメントを報告";
+"Report this note?" = "このコメントを報告しますか？";
+"Report it if it's spam, abusive, or not about the title." = "スパムや嫂がらせ、作品と関係のない内容なら報告してください。";
+"Reported. Thanks, we'll take a look." = "報告しました。ご協力ありがとうございます。";
+"The note is too long. Keep it under %lld characters." = "コメントが長すぎます。%lld 文字以内にしてください。";
+"Notes can't have links or web addresses." = "コメントにリンクや URL は入れられません。";
+"Couldn't save this recommendation." = "このおすすめを保存できませんでした。";
+"Subscriptions are refreshing — profile switching will be available when it finishes." = "サブスクリプションを更新中です。完了するとプロフィールを切り替えられます。";
+/* Auto Update Subscriptions (#5736) */
+"Auto Update Subscriptions" = "配信設定の自動更新";
+"On Launch" = "起動時";
+"Every Day" = "毎日";
+"Every 3 Days" = "3日ごと";
+"Every 7 Days" = "7日ごと";
+"%@ and %@" = "%@と%@";
+"%@ asked for your drive account. Sources in this subscription that get it can use your account. You can revoke this in Cloud Drive Accounts." = "%@ がドライブのアカウントを求めています。許可すると、この配信設定のソースがあなたのアカウントを使えるようになります。「クラウドドライブのアカウント」でいつでも取り消せます。";
+"Allow “%@” to Use Your %@ Sign-In?" = "“%@”に %@ のサインイン情報の使用を許可しますか？";
+"Subscription Access" = "配信設定のアクセス";
+"A source asks the first time it reads a drive sign-in, and the answer applies to its whole subscription. Revoke an answer to be asked again." = "ソースが初めてドライブのサインイン情報を読み取るときに確認します。回答はその配信設定全体に適用されます。取り消すと、次回もう一度確認します。";
+"Revoke" = "取り消す";
+"Allowed: %@" = "許可：%@";
+"Not Allowed: %@" = "許可しない：%@";
+"Source Variables" = "ソース変数";
+"All Subscriptions" = "すべての配信設定";
+"Python and JavaScript sources read these with ENV, a site's cookie say. A value for one subscription replaces one for all, and either replaces a drive sign-in of the same name. JAR sources don't read them." = "Python と JavaScript のソースは ENV でこれらを読み取ります（サイトの Cookie など）。1 つの配信設定用の値はすべて用の値より優先され、どちらも同じ名前のドライブのサインイン情報より優先されます。JAR ソースは読み取りません。";
+"No subscription has Python or JavaScript sources." = "Python または JavaScript のソースがある配信設定はありません。";
+"%lld sent to sources" = "%lld 件をソースに送信";
+"Sources from this subscription read these with ENV. Drive sign-ins go only where you allow them; a source asks the first time it reads one." = "この配信設定のソースは ENV でこれらを読み取ります。ドライブのサインイン情報は許可した場合にのみ送信され、ソースが初めて読み取るときに確認します。";
+"Drive Access" = "ドライブへのアクセス";
+"%@ sign-in" = "%@ のサインイン情報";
+"Replaced by your own value" = "自分で設定した値が優先";
+"Not sent" = "送信しない";
+"Ask First" = "最初に確認";
+"This Subscription" = "この配信設定";
+"Replaced by this subscription's value" = "この配信設定の値が優先";
+"Add Variable" = "変数を追加";
+"Sources ask ENV for it by this name, for example quark_cookie or bili_cookie. A drive's name replaces that drive's sign-in." = "ソースはこの名前で ENV から読み取ります（例：quark_cookie、bili_cookie）。ドライブの名前にすると、そのドライブのサインイン情報の代わりに使われます。";
+"Value" = "値";
+"For %@ only." = "%@ のみ。";
+"For every subscription." = "すべての配信設定に適用されます。";
+"A name can use letters, digits, _, - and ., up to 64 of them." = "名前には英字、数字、_、-、. を 64 文字まで使えます。";
+"%@ already has a value here." = "%@ はここで既に設定されています。";
+"Cookies and sign-ins for sources" = "ソース用の Cookie とサインイン情報";
+"Variables" = "変数";
+"Popular on Yingxia" = "映匣で人気";
+"Most Commented on Yingxia" = "映匣で話題のひとこと";
+"This private script can't be opened by this version of Yingxia. Update the app and try again." = "このバージョンの影匣ではこの非公開スクリプトを開けません。アプリをアップデートしてもう一度お試しください。";
+"This private script is damaged, or was changed after it was encrypted." = "この非公開スクリプトは壊れているか、暗号化された後に変更されています。";
+/* Show Who Watched (#5976) */
+"Show Who Watched" = "視聴者を表示";
+"Shows the faces of people who watched a title on Discover covers. Turn off to hide them there; a title's own page still lists who watched." = "「見つける」のカバーに、その作品を観た人のアイコンを表示します。オフにするとカバーでは非表示になりますが、作品のページでは引き続き確認できます。";
+/* What the feedback page sends (#6010) */
+"Also sent with your feedback: the diagnostic log (only the developer sees it), and the subscription list and recently played shown under Included Details (they appear in the public issue). To leave them out, turn off Included Details and Attach Diagnostic Log before you send." = "このフィードバックには次の内容も一緒に送信されます。診断ログ（開発者のみが見られます）と、「添付情報」に表示される購読リストおよび最近の再生履歴（公開される Issue に載ります）。送信したくない場合は、送信前に「添付情報」と「診断ログを添付」をオフにしてください。";
+"Copy Title" = "タイトルをコピー";
+/* Novel reader: Read Aloud (Kokoro voice) */
+"Read Aloud" = "読み上げ";
+"Read Aloud from Here" = "ここから読み上げ";
+"Press and hold a sentence to read from there." = "文を長押しすると、そこから読み上げます。";
+"Starts after the download" = "ダウンロード後に開始";
+"Preparing the voice…" = "音声を準備中…";
+"Stops at %@" = "%@ に停止";
+"Stops at the chapter's end" = "章の終わりで停止";
+"Reading" = "読み上げ中";
+"Previous Sentence" = "前の文";
+"Next Sentence" = "次の文";
+"Stop Reading Aloud" = "読み上げを停止";
+"Voice" = "声";
+"Women" = "女性";
+"Men" = "男性";
+"Female %lld" = "女性 %lld";
+"Male %lld" = "男性 %lld";
+"English · %@" = "英語 · %@";
+"System Voice" = "システムの声";
+"Use System Voice" = "システムの声を使う";
+"%lld Minutes" = "%lld 分";
+"End of Chapter" = "章の終わり";
+"Natural Voice" = "自然な音声";
+"Kokoro reads in a natural voice, right on this device. It downloads once (%@)." = "Kokoro がこのデバイス上で自然な声で読み上げます。ダウンロードは一度だけです（%@）。";
+"Download Voice" = "音声をダウンロード";
+"The voice model isn't downloaded." = "音声モデルがダウンロードされていません。";
+"The voice model couldn't be loaded." = "音声モデルを読み込めませんでした。";
+"The voice model isn't available." = "音声モデルを利用できません。";
+"Simultaneous Searches" = "同時検索数";
+"%@ (Default)" = "%@（デフォルト）";
+"Restore Defaults" = "デフォルトに戻す";
+"How many sources of each kind are searched at once. More finds results sooner, but uses more memory and network." = "種類ごとに同時に検索するソースの数です。多いほど結果が早く出ますが、メモリと通信をより多く使います。";
+/* Encrypt a Script: private scripts made in the app (#6264) */
+"Encrypt a Script" = "スクリプトを暗号化";
+"Make a private script (.yxpy, .yxjs) from a Python or JavaScript spider, to share." = "Python または JavaScript のスパイダーから、共有用の非公開スクリプト（.yxpy、.yxjs）を作ります。";
+"Turn a Python (.py) or JavaScript (.js) spider into a private script that only Yingxia opens. Share the new file, or upload it and point the source's api at it." = "Python（.py）または JavaScript（.js）のスパイダーを、影匣でしか開けない非公開スクリプトにします。新しいファイルをそのまま共有するか、アップロードしてソースの api をそのファイルに向けてください。";
+"Choose a Script…" = "スクリプトを選択…";
+"Choose Another Script…" = "別のスクリプトを選択…";
+"Only the script file itself is encrypted: modules it imports load as plain files. CatPaw bundles, JAR spiders and plugins made of several files can't be private scripts." = "暗号化されるのはスクリプトファイル本体だけで、読み込むモジュールは通常のファイルとして読み込まれます。CatPaw バンドル、JAR スパイダー、複数のファイルでできたプラグインは非公開スクリプトにできません。";
+"Save to Files…" = "「ファイル」に保存…";
+"Save…" = "保存…";
+"Saved." = "保存しました。";
+"Keep the original file: a private script can't be turned back into it." = "元のファイルは残しておいてください。非公開スクリプトを元に戻すことはできません。";
+"This file is already a private script." = "このファイルはすでに非公開スクリプトです。";
+"Choose a Python (.py) or JavaScript (.js) script." = "Python（.py）または JavaScript（.js）のスクリプトを選んでください。";
+"This file is empty, or isn't a script in plain text." = "このファイルは空か、プレーンテキストのスクリプトではありません。";
+/* RSS feeds (#6035) */
+"Added the RSS feed “%@” (%lld articles). Read it in RSS." = "RSS フィード「%@」を追加しました（%lld 件）。RSS で読めます。";
+"“%@” is already added; its articles were refreshed." = "「%@」は追加済みです。記事を更新しました。";
+"Added %lld RSS feeds from this list. Read them in RSS." = "このリストから RSS フィードを %lld 件追加しました。RSS で読めます。";
+"Added %lld RSS feeds from this list; %lld were already added. Read them in RSS." = "このリストから RSS フィードを %lld 件追加しました（%lld 件は追加済み）。RSS で読めます。";
+"This address is now an RSS feed. Add it again to read it in RSS." = "このアドレスは RSS フィードになりました。追加し直すと RSS で読めます。";
+"This address is now a list of RSS feeds (OPML). Add it again to import them." = "このアドレスは RSS フィードのリスト（OPML）になりました。追加し直すと取り込めます。";
+/* RSS section (#6035) */
+"RSS" = "RSS";
+"All Feeds" = "すべてのフィード";
+"No RSS Feeds Yet" = "RSS フィードがまだありません";
+"Paste an RSS or Atom feed address, or an OPML list, in Add a Source." = "「ソースを追加」に RSS または Atom フィードのアドレス、または OPML リストを貼り付けてください。";
+"No Articles Yet" = "記事がまだありません";
+"Articles from your feeds appear here after they refresh." = "フィードを更新すると記事がここに表示されます。";
+"Mark All as Read" = "すべて既読にする";
+"Remove Feed" = "フィードを削除";
+"Its saved articles and read state are removed too." = "保存された記事と既読状態も削除されます。";
+"Open Original Article" = "元の記事を開く";
+"Original Article" = "元の記事";
+"This article has no text in the feed." = "このフィードには記事の本文がありません。";
+"Untitled Article" = "無題の記事";
+"Unread" = "未読";
+"%lld feeds could not be refreshed; their saved articles stay." = "%lld 件のフィードを更新できませんでした。保存された記事を使い続けます。";
+"“%@” could not be refreshed; its saved articles stay." = "「%@」を更新できませんでした。保存された記事を使い続けます。";

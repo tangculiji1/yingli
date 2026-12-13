@@ -360,7 +360,6 @@
 "Run Test" = "執行測試";
 "Check" = "檢查";
 
-"The plugin exceeds 20 MB." = "外掛超過 20 MB。";
 "Components prepared: %lld · reused: %lld" = "已準備 %lld 個元件 · 已重用 %lld 個";
 "Checking saved plugin…" = "正在檢查本機外掛…";
 "Downloading plugin…" = "正在下載外掛…";
@@ -518,6 +517,10 @@
 "The server closed the connection early." = "伺服器提前中斷了連線。";
 "Not enough storage: this needs %@ more, and %@ is free." = "儲存空間不足：還需要 %@，目前可用 %@。";
 "Offline Cache" = "離線快取";
+"Delete Cached Items After" = "自動刪除早於此時長的快取";
+"Never" = "永不";
+"%lld days" = "%lld 天";
+"Cached items older than the chosen age are deleted when the app opens; downloads still in the queue are kept." = "開啟 App 時，超過此時長的快取會被刪除；仍在佇列中的下載會保留。";
 "Portrait Playback for Offline Downloads" = "離線快取直向播放";
 "Downloaded videos open in portrait in the standalone player. Online videos and Live TV keep their current orientation." = "獨立播放器會以直向開啟已下載的影片；線上點播與直播的方向不受影響。";
 "This cached video is no longer on this device." = "此快取已不在本裝置上。";
@@ -541,6 +544,7 @@
 "Pause All" = "全部暫停";
 "Videos" = "影片";
 "Cancel All" = "全部取消";
+"Cancel all %lld cached items?" = "取消全部 %lld 個快取任務？";
 "Retry All" = "全部重試";
 "%@ left" = "剩餘 %@";
 "Storage" = "儲存空間";
@@ -648,6 +652,8 @@
 "Choose many sources at once, or a whole subscription." = "一次選擇多個來源，或整個訂閱。";
 "Ticked sources are shown. Hidden sources stay out of Watch Now and search." = "勾選的來源會顯示。已隱藏的來源不會出現在「立即觀看」和搜尋中。";
 "Show All Sources" = "顯示全部來源";
+"Hide All Sources" = "隱藏全部源";
+"Hide all %lld sources?" = "隱藏全部 %lld 個源？";
 "Show All" = "全部顯示";
 "Hide All" = "全部隱藏";
 "Pinned Sources" = "置頂點播來源";
@@ -1122,6 +1128,7 @@
 "Start Speed" = "預設倍速";
 "Each new title starts at this speed. A speed you pick in the player is remembered for that title and its episodes." = "每部新的影片都以此倍速開始播放。在播放器中選的倍速會為這部影片記住，之後播放它的集數也用這個倍速。";
 "Touch and hold the video to play at this speed. Slide sideways to change it, or slide down to keep it after you let go." = "長按影片畫面以此速度播放。按住時左右滑動可調整倍速，向下滑動可在放開後保持。";
+"Hold the right arrow key to play at this speed." = "按住右方向鍵以此速度播放。";
 "Slide sideways to change the speed, or down to keep it" = "左右滑動調整倍速，向下滑動鎖定";
 "Slowed down to keep up with the connection" = "網速跟不上，已自動降低倍速";
 "This video plays at up to %@" = "此影片最快只能 %@ 播放";
@@ -1223,6 +1230,7 @@
 "Finding the live stream" = "正在尋找直播串流";
 "Getting the file from the drive" = "正在從雲端硬碟取得檔案";
 "Repackaging the video for this device" = "正在為此裝置轉封裝影片";
+"Reading the video" = "正在讀取影片";
 "Preparing the cached video for this device · %lld%%" = "正在為這台裝置整理已快取的影片 · %lld%%";
 "Opening the cached video" = "正在開啟已快取的影片";
 "Connecting to %@" = "正在連線 %@";
@@ -1620,6 +1628,7 @@
 "p. %d" = "第 %d 頁";
 
 "The site is limiting requests right now. Wait a minute, then try again." = "網站正在限制存取頻率，請稍等一分鐘後再試。";
+"Could not establish a secure connection to this source. Check your network or proxy and try again; if this is a jsDelivr repository address, try another mirror domain." = "無法與該來源建立安全連線。請檢查網路或代理後重試；如果是 jsDelivr 倉庫地址，可換一個鏡像域名。";
 "The site asked to slow down. Continuing in %d s…" = "網站要求放慢請求，%d 秒後繼續…";
 "Browse Comics" = "瀏覽漫畫";
 "Add comic sources under Sources › Comic Sources to read comics here." = "在 隨選來源 › 漫畫源 中加入漫畫源後，即可在這裡看漫畫。";
@@ -1766,6 +1775,7 @@
 "Enter an address that starts with http:// or https://." = "請輸入以 http:// 或 https:// 開頭的網址。";
 "Subtitle Files" = "字幕檔案";
 "Secondary Subtitles" = "副字幕";
+"Player Engine" = "播放核心";
 "Add Secondary Subtitles from Address" = "從網址加入副字幕";
 "Search Secondary Subtitles" = "搜尋副字幕";
 "%@ (loading)" = "%@（載入中）";
@@ -1932,6 +1942,8 @@
 "System Language" = "系統語言";
 "Restart Now" = "立即重新啟動";
 "Restart Yingxia to use the new language." = "重新啟動映匣後即可使用新語言。";
+"Show Source Text in the App's Script" = "來源文字跟隨介面繁簡";
+"Titles, synopses and other text from sources are converted between Simplified and Traditional Chinese to match the app's language." = "將來源提供的片名、簡介等文字轉換為與介面語言一致的繁體或簡體中文。";
 
 /* Live plugins */
 "%@ couldn't be downloaded." = "無法下載 %@。";
@@ -2504,6 +2516,9 @@
 "Released %@" = "發行於 %@";
 "My Playlists" = "我的歌單";
 "Add to Playlist" = "加入歌單";
+"Added to “%@”" = "已加入「%@」";
+"Already in “%@”" = "已在「%@」中";
+"Moved to “%@”" = "已移到「%@」";
 "New Playlist" = "新增歌單";
 "Remove from Playlist" = "從歌單中移除";
 "Delete Playlist" = "刪除歌單";
@@ -2513,6 +2528,7 @@
 "No Playlists" = "還沒有歌單";
 "Make a playlist here, or from a song's menu with Add to Playlist." = "在這裡新增歌單，或在歌曲的選單裡選「加入歌單」。";
 "No Songs Yet" = "還沒有歌曲";
+"Search Songs" = "搜尋歌曲";
 "Add a song from its menu with Add to Playlist." = "在歌曲的選單裡選「加入歌單」來加入歌曲。";
 "Rename" = "重新命名";
 "Create" = "建立";
@@ -3366,6 +3382,7 @@
 "Each source is asked for its home page, %lld at a time. Sources that fail or don't answer in time are listed here; nothing is hidden unless you choose to." = "依序請求每個來源的首頁，每次 %lld 個。請求失敗或逾時未回應的來源會列在這裡；除非你選擇隱藏，不會隱藏任何來源。";
 "Not checked yet" = "尚未檢測";
 "No answer in %lld seconds" = "%lld 秒內無回應";
+"Respond Within" = "回應時限";
 "Close Yingxia and open it again to use the new language." = "關閉映匣後重新打開，即可使用新語言。";
 
 /* Plex sign-in with a link code (#3658) */
@@ -3396,6 +3413,7 @@
 "Plain" = "簡潔";
 "Capsules" = "膠囊";
 "Colorful" = "多彩";
+"Badges" = "徽章";
 "Hardware Decoding" = "硬體解碼";
 "Dynamic Range" = "動態範圍";
 "Video Format" = "影片格式";
@@ -3577,6 +3595,9 @@
 "Adding to the playlist…" = "正在加入歌單…";
 "Added to the playlist" = "加入了歌單";
 
+"CarPlay Long Lines" = "CarPlay 長歌詞";
+"Scrolling" = "滾動";
+"Full Line" = "整行";
 /* Music library: several songs at once, liked artists, Liked Songs order */
 "New Playlist…" = "新增歌單…";
 "Move to Playlist" = "移到歌單";
@@ -3585,6 +3606,7 @@
 "Delete %lld Songs" = "刪除 %lld 首歌曲";
 "This playlist was made on another device with more songs than iCloud can carry, so only its name came here. Songs added here stay on this device." = "這個歌單建在另一台裝置上，歌曲多到 iCloud 放不下，所以只同步了名稱。在這裡加入的歌曲只保存在這台裝置上。";
 "Date Added" = "加入日期";
+"Custom Order" = "自訂順序";
 "Unknown Artist" = "未知藝人";
 "Unknown Album" = "未知專輯";
 "All Artists" = "所有藝人";
@@ -3799,3 +3821,151 @@
 "Show History on My Profile" = "在個人檔案中顯示觀看紀錄";
 "People who open your profile see the titles you watched. With this off they don't, though you still show in each title's audience." = "別人打開你的個人檔案時能看到你看過的作品。關閉後就看不到了，但你仍會出現在各作品的觀眾裡。";
 "%@ keeps their watch history private." = "%@ 未公開觀看紀錄。";
+"Badge Pack" = "徽章包";
+"Badge Pack URL" = "徽章包網址";
+"A badge pack is a JSON file of patterns and pictures, as UZN and Rex use. Its badges show in place of the tags when the style above is Badges." = "徽章包是一個包含比對規則和圖片的 JSON 檔案，格式與 UZN、Rex 相同。上面的樣式選「徽章」時，徽章會取代標籤顯示。";
+"This badge pack can't be read." = "無法讀取此徽章包。";
+"%@ badges" = "%@ 個徽章";
+
+/* Recommendations and sharing (App/RecommendationShare.swift) */
+"Recommend" = "推薦";
+"Recommends" = "推薦";
+"Why should people watch it?" = "為什麼值得一看？";
+"Update Note" = "更新推薦語";
+"Share Link" = "分享連結";
+"Share Image" = "分享圖片";
+"Remove Recommendation" = "移除推薦";
+"Recommended on your profile. Share it with a link or as a picture." = "已推薦到你的個人頁面。可以用連結或圖片分享出去。";
+"Your recommendation shows on your profile, with your name and picture. Anyone with its link can see it." = "你的推薦會連同名字和頭像顯示在你的個人頁面上。任何拿到連結的人都能看到。";
+"Recommended on Yingxia" = "在映匣上的推薦";
+"Watch it with Yingxia" = "用映匣觀看";
+"Scan to open" = "掃碼打開";
+"Watch History" = "觀看紀錄";
+"Recommendations: %lld" = "推薦：%lld";
+"Share Profile" = "分享個人頁面";
+"View My Profile" = "查看我的個人頁面";
+"Anyone with the link sees your name, picture and recommendations, and the titles you watched while Show History on My Profile is on." = "任何拿到連結的人都能看到你的名字、頭像和推薦；開啟「在個人資料中顯示觀看紀錄」時，還能看到你看過的作品。";
+"Report Note" = "檢舉推薦語";
+"Report this note?" = "檢舉這則推薦語？";
+"Report it if it's spam, abusive, or not about the title." = "如果它是垃圾訊息、惡意內容或與作品無關，請檢舉。";
+"Reported. Thanks, we'll take a look." = "已檢舉。謝謝，我們會查看。";
+"The note is too long. Keep it under %lld characters." = "推薦語太長了，請控制在 %lld 字以內。";
+"Notes can't have links or web addresses." = "推薦語裡不能有連結或網址。";
+"Couldn't save this recommendation." = "無法儲存這則推薦。";
+"Subscriptions are refreshing — profile switching will be available when it finishes." = "訂閱正在重新整理，完成後即可切換使用者。";
+/* Auto Update Subscriptions (#5736) */
+"Auto Update Subscriptions" = "自動更新訂閱";
+"On Launch" = "啟動時";
+"Every Day" = "每天";
+"Every 3 Days" = "每 3 天";
+"Every 7 Days" = "每 7 天";
+"%@ and %@" = "%@和%@";
+"%@ asked for your drive account. Sources in this subscription that get it can use your account. You can revoke this in Cloud Drive Accounts." = "「%@」要求使用你的網盤帳號。允許後，此訂閱中的外掛來源可以使用你的帳號。你可以在「網盤帳號」中隨時撤銷。";
+"Allow “%@” to Use Your %@ Sign-In?" = "允許「%@」使用你的%@登入資訊嗎？";
+"Subscription Access" = "訂閱存取權限";
+"A source asks the first time it reads a drive sign-in, and the answer applies to its whole subscription. Revoke an answer to be asked again." = "外掛來源首次讀取網盤登入資訊時會詢問你，你的選擇適用於整個訂閱。撤銷後會再次詢問。";
+"Revoke" = "撤銷";
+"Allowed: %@" = "已允許：%@";
+"Not Allowed: %@" = "未允許：%@";
+"Source Variables" = "外掛來源變數";
+"All Subscriptions" = "所有訂閱";
+"Python and JavaScript sources read these with ENV, a site's cookie say. A value for one subscription replaces one for all, and either replaces a drive sign-in of the same name. JAR sources don't read them." = "Python 和 JavaScript 外掛來源透過 ENV 讀取這些值，例如網站的 Cookie。單一訂閱的值會覆蓋所有訂閱的值，兩者都會覆蓋同名的網盤登入資訊。JAR 外掛來源不會讀取。";
+"No subscription has Python or JavaScript sources." = "沒有訂閱包含 Python 或 JavaScript 外掛來源。";
+"%lld sent to sources" = "向外掛來源提供 %lld 項";
+"Sources from this subscription read these with ENV. Drive sign-ins go only where you allow them; a source asks the first time it reads one." = "此訂閱中的外掛來源透過 ENV 讀取這些值。網盤登入資訊只提供給你允許的訂閱；外掛來源首次讀取時會詢問你。";
+"Drive Access" = "網盤存取權限";
+"%@ sign-in" = "%@登入資訊";
+"Replaced by your own value" = "已被你設定的值覆蓋";
+"Not sent" = "不提供";
+"Ask First" = "先詢問";
+"This Subscription" = "此訂閱";
+"Replaced by this subscription's value" = "已被此訂閱的值覆蓋";
+"Add Variable" = "加入變數";
+"Sources ask ENV for it by this name, for example quark_cookie or bili_cookie. A drive's name replaces that drive's sign-in." = "外掛來源透過這個名稱從 ENV 讀取，例如 quark_cookie 或 bili_cookie。使用網盤的名稱會取代該網盤的登入資訊。";
+"Value" = "值";
+"For %@ only." = "僅用於「%@」。";
+"For every subscription." = "用於所有訂閱。";
+"A name can use letters, digits, _, - and ., up to 64 of them." = "名稱可使用字母、數字、_、- 和 .，最多 64 個字元。";
+"%@ already has a value here." = "%@ 已在此處設定了值。";
+"Cookies and sign-ins for sources" = "提供給外掛來源的 Cookie 和登入資訊";
+"Variables" = "變數";
+"Popular on Yingxia" = "映匣熱播";
+"Most Commented on Yingxia" = "映匣熱評";
+"This private script can't be opened by this version of Yingxia. Update the app and try again." = "目前版本的影匣無法開啟這個私有腳本。請更新 App 後再試一次。";
+"This private script is damaged, or was changed after it was encrypted." = "這個私有腳本已損毀，或在加密後被改動過。";
+/* Show Who Watched (#5976) */
+"Show Who Watched" = "顯示觀看者";
+"Shows the faces of people who watched a title on Discover covers. Turn off to hide them there; a title's own page still lists who watched." = "在探索頁的封面上顯示看過該作品的人的頭像。關閉後封面上不再顯示，作品詳情頁仍可查看觀看者。";
+/* What the feedback page sends (#6010) */
+"Also sent with your feedback: the diagnostic log (only the developer sees it), and the subscription list and recently played shown under Included Details (they appear in the public issue). To leave them out, turn off Included Details and Attach Diagnostic Log before you send." = "這則意見回饋還會一併傳送：診斷日誌（僅開發者可見），以及「附帶資訊」中顯示的訂閱列表和最近播放紀錄（會出現在公開的 Issue 中）。如果不想傳送，請在傳送前關閉「附帶資訊」和「附帶診斷日誌」。";
+"Copy Title" = "拷貝標題";
+/* Novel reader: Read Aloud (Kokoro voice) */
+"Read Aloud" = "朗讀";
+"Read Aloud from Here" = "從這裡朗讀";
+"Press and hold a sentence to read from there." = "長按任一句，從那裡開始朗讀。";
+"Starts after the download" = "下載完成後開始";
+"Preparing the voice…" = "正在準備語音…";
+"Stops at %@" = "將於 %@ 停止";
+"Stops at the chapter's end" = "本章讀完後停止";
+"Reading" = "正在朗讀";
+"Previous Sentence" = "上一句";
+"Next Sentence" = "下一句";
+"Stop Reading Aloud" = "停止朗讀";
+"Voice" = "聲音";
+"Women" = "女聲";
+"Men" = "男聲";
+"Female %lld" = "女聲 %lld";
+"Male %lld" = "男聲 %lld";
+"English · %@" = "英語 · %@";
+"System Voice" = "系統語音";
+"Use System Voice" = "使用系統語音";
+"%lld Minutes" = "%lld 分鐘";
+"End of Chapter" = "本章結束時";
+"Natural Voice" = "自然人聲";
+"Kokoro reads in a natural voice, right on this device. It downloads once (%@)." = "Kokoro 在本機用自然的人聲朗讀，無需連網。只需下載一次（%@）。";
+"Download Voice" = "下載語音";
+"The voice model isn't downloaded." = "語音模型尚未下載。";
+"The voice model couldn't be loaded." = "無法載入語音模型。";
+"The voice model isn't available." = "語音模型暫不可用。";
+"Simultaneous Searches" = "同時搜尋數";
+"%@ (Default)" = "%@（預設）";
+"Restore Defaults" = "恢復預設";
+"How many sources of each kind are searched at once. More finds results sooner, but uses more memory and network." = "每種來源同時搜尋幾個。越多結果出得越快，但更占記憶體和網路。";
+/* Encrypt a Script: private scripts made in the app (#6264) */
+"Encrypt a Script" = "加密腳本";
+"Make a private script (.yxpy, .yxjs) from a Python or JavaScript spider, to share." = "把 Python 或 JavaScript 爬蟲做成私有腳本（.yxpy、.yxjs）來分享。";
+"Turn a Python (.py) or JavaScript (.js) spider into a private script that only Yingxia opens. Share the new file, or upload it and point the source's api at it." = "把 Python（.py）或 JavaScript（.js）爬蟲變成只有影匣能開啟的私有腳本。可以直接分享新檔案，也可以把它上傳，再把來源的 api 指向它。";
+"Choose a Script…" = "選擇腳本…";
+"Choose Another Script…" = "選擇其他腳本…";
+"Only the script file itself is encrypted: modules it imports load as plain files. CatPaw bundles, JAR spiders and plugins made of several files can't be private scripts." = "只有腳本檔案本身會被加密，它匯入的模組仍以一般檔案載入。CatPaw 套件、JAR 爬蟲和由多個檔案組成的外掛無法做成私有腳本。";
+"Save to Files…" = "儲存到「檔案」…";
+"Save…" = "儲存…";
+"Saved." = "已儲存。";
+"Keep the original file: a private script can't be turned back into it." = "請保留原始檔案：私有腳本無法再變回原始檔案。";
+"This file is already a private script." = "這個檔案已經是私有腳本。";
+"Choose a Python (.py) or JavaScript (.js) script." = "請選擇 Python（.py）或 JavaScript（.js）腳本。";
+"This file is empty, or isn't a script in plain text." = "這個檔案是空的，或者不是純文字腳本。";
+/* RSS feeds (#6035) */
+"Added the RSS feed “%@” (%lld articles). Read it in RSS." = "已加入 RSS 訂閱「%@」（%lld 篇文章）。在「RSS」中閱讀。";
+"“%@” is already added; its articles were refreshed." = "「%@」已加入，文章已重新整理。";
+"Added %lld RSS feeds from this list. Read them in RSS." = "已從該列表加入 %lld 個 RSS 訂閱。在「RSS」中閱讀。";
+"Added %lld RSS feeds from this list; %lld were already added. Read them in RSS." = "已從該列表加入 %lld 個 RSS 訂閱，另有 %lld 個先前已加入。在「RSS」中閱讀。";
+"This address is now an RSS feed. Add it again to read it in RSS." = "該地址現在是 RSS 訂閱。重新加入即可在「RSS」中閱讀。";
+"This address is now a list of RSS feeds (OPML). Add it again to import them." = "該地址現在是 RSS 訂閱列表（OPML）。重新加入即可匯入。";
+/* RSS section (#6035) */
+"RSS" = "RSS";
+"All Feeds" = "全部訂閱";
+"No RSS Feeds Yet" = "還沒有 RSS 訂閱";
+"Paste an RSS or Atom feed address, or an OPML list, in Add a Source." = "在「加入來源」中貼上 RSS 或 Atom 訂閱地址，或 OPML 列表。";
+"No Articles Yet" = "還沒有文章";
+"Articles from your feeds appear here after they refresh." = "訂閱重新整理後，文章會出現在這裡。";
+"Mark All as Read" = "全部標為已讀";
+"Remove Feed" = "移除訂閱";
+"Its saved articles and read state are removed too." = "其已儲存的文章和已讀狀態也會一併移除。";
+"Open Original Article" = "開啟原文";
+"Original Article" = "原文";
+"This article has no text in the feed." = "該訂閱中沒有這篇文章的內文。";
+"Untitled Article" = "無標題文章";
+"Unread" = "未讀";
+"%lld feeds could not be refreshed; their saved articles stay." = "%lld 個訂閱重新整理失敗，繼續使用已儲存的文章。";
+"“%@” could not be refreshed; its saved articles stay." = "「%@」重新整理失敗，繼續使用已儲存的文章。";
