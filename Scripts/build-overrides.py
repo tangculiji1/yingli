@@ -933,8 +933,8 @@ def add_source_last_success() -> bool:
 # The library tab: a new section for the sources, as tiles. It lives in the phone's
 # tab bar (four places now) and is phone-only, like Messages: the iPad sidebar keeps
 # its sections, and the Mac sidebar is a fixed list.
-LIBRARY_ENUM = '    case home = "Watch Now", discover = "Discover", live = "Live TV", music = "Music", manga = "Manga", novels = "Novels", search = "Global Search", sites = "Sources", files = "Cloud Files", favorites = "Favorites", history = "Playback History", downloads = "Downloads", settings = "Settings", more = "More"\n'
-LIBRARY_ENUM_NEW = '    case home = "Watch Now", discover = "Discover", live = "Live TV", music = "Music", manga = "Manga", novels = "Novels", search = "Global Search", sites = "Sources", files = "Cloud Files", favorites = "Favorites", history = "Playback History", downloads = "Downloads", settings = "Settings", more = "More", library = "Resource Library"\n'
+LIBRARY_ENUM = '    case home = "Watch Now", discover = "Discover", live = "Live TV", music = "Music", manga = "Manga", novels = "Novels", rss = "RSS", search = "Global Search", sites = "Sources", files = "Cloud Files", favorites = "Favorites", history = "Playback History", downloads = "Downloads", settings = "Settings", more = "More"\n'
+LIBRARY_ENUM_NEW = '    case home = "Watch Now", discover = "Discover", live = "Live TV", music = "Music", manga = "Manga", novels = "Novels", rss = "RSS", search = "Global Search", sites = "Sources", files = "Cloud Files", favorites = "Favorites", history = "Playback History", downloads = "Downloads", settings = "Settings", more = "More", library = "Resource Library"\n'
 LIBRARY_ICON = '        case .sites: "square.grid.2x2.fill"\n'
 LIBRARY_ICON_NEW = '        case .sites: "square.grid.2x2.fill"\n        case .library: "externaldrive.fill"\n'
 LIBRARY_PAGE = '        case .sites: SourcesLibraryView()\n'
@@ -994,13 +994,13 @@ def add_library_glyphs() -> list:
 
 LIBRARY_SLOTS = "    static let barSlots = 4\n"
 LIBRARY_SLOTS_NEW = "    static let barSlots = 5\n"
-LIBRARY_STANDARD = "    static let standard = PhoneTabs(bar: [.home, .discover, .live, .search], more: [.music, .manga, .novels, .sites, .files, .history, .favorites, .downloads, .incognito, .messages, .settings])\n"
+LIBRARY_STANDARD = "    static let standard = PhoneTabs(bar: [.home, .discover, .live, .search], more: [.music, .manga, .novels, .sites, .files, .history, .favorites, .downloads, .incognito, .messages, .settings, .rss])\n"
 LIBRARY_STANDARD_NEW = "    static let standard = PhoneTabs(bar: [.home, .discover, .live, .library, .search], more: [.music, .manga, .novels, .sites, .files, .history, .favorites, .downloads, .incognito, .messages, .settings])\n"
 # #92: four places again, and Global Search lives in More, not the bar.
 LIBRARY_STANDARD_92 = "    static let standard = PhoneTabs(bar: [.home, .discover, .live, .library], more: [.search, .music, .manga, .novels, .sites, .files, .history, .favorites, .downloads, .incognito, .messages, .settings])\n"
 # #96: three places, and the library has no tab at all: it opens from the switch on
 # Watch Now. Global Search is not in More any more either.
-LIBRARY_STANDARD_96 = "    static let standard = PhoneTabs(bar: [.home, .discover, .live], more: [.music, .manga, .novels, .sites, .files, .history, .favorites, .downloads, .incognito, .messages, .settings])\n"
+LIBRARY_STANDARD_96 = "    static let standard = PhoneTabs(bar: [.home, .discover, .live], more: [.music, .manga, .novels, .sites, .files, .history, .favorites, .downloads, .incognito, .messages, .settings, .rss])\n"
 # The migration the #91/#92 script inserted: the library no longer migrates into the
 # bar, so a tree it already touched has the insert and its note taken back out.
 LIBRARY_MIGRATION_FOUR = """        // Add the library once to an existing installation's visible tabs, after Live TV: the
@@ -1126,8 +1126,8 @@ EDITOR_STANDARD_NEW = """        standard = PhoneTabs.standard.arranged(slots: s
 # The iPad sidebar loses Global Search too: Discover's toolbar button opens it there as well.
 SIDEBAR_SEARCH_OLD = "        return order.filter { $0 != .messages && $0 != .library && !hidden.contains($0) }\n"
 SIDEBAR_SEARCH_NEW = "        return order.filter { $0 != .messages && $0 != .library && $0 != .search && !hidden.contains($0) }\n"
-SIDEBAR_STANDARD_SEARCH = "    static let sidebarStandard: [AppSection] = [.home, .discover, .live, .music, .manga, .novels, .search, .sites, .files, .history, .favorites, .downloads, .incognito, .settings]\n"
-SIDEBAR_STANDARD_NO_SEARCH = "    static let sidebarStandard: [AppSection] = [.home, .discover, .live, .music, .manga, .novels, .sites, .files, .history, .favorites, .downloads, .incognito, .settings]\n"
+SIDEBAR_STANDARD_SEARCH = "    static let sidebarStandard: [AppSection] = [.home, .discover, .live, .music, .manga, .novels, .search, .sites, .files, .history, .favorites, .downloads, .incognito, .settings, .rss]\n"
+SIDEBAR_STANDARD_NO_SEARCH = "    static let sidebarStandard: [AppSection] = [.home, .discover, .live, .music, .manga, .novels, .sites, .files, .history, .favorites, .downloads, .incognito, .settings, .rss]\n"
 
 
 def remove_search_tab() -> list:
@@ -1471,6 +1471,50 @@ def use_yingli_bundle_id() -> bool:
     return changed
 
 
+# Upstream 1.8.50's TVCore links two new vendor frameworks: libmpv (the second
+# player engine, TVMPV) and sherpa-onnx (Read Aloud's Kokoro voice). Package.swift
+# declares both as binary targets at Vendor/MPV/MPV.xcframework and
+# Vendor/SherpaOnnx/SherpaOnnx.xcframework — symlinks into build/, where
+# Scripts/build-apple-mpv.sh and Scripts/build-apple-sherpa-onnx.sh put what they
+# compile. Snapshot pushes cannot carry symlinks, and the build workflow predates
+# both frameworks, so it has no steps that build them. This makes the links, and
+# hooks the two builds onto the libass step the workflow does run: the block goes
+# at the top of build-apple-libass.sh (before its cached early exit), guarded by
+# an environment flag because build-apple-mpv.sh calls the libass script itself.
+# Only the iOS slice of mpv is built; the package is iPhone/iPad only.
+VENDOR_MARKER = "# yingli: build the MPV and SherpaOnnx vendor frameworks (the 1.8.50 sync)"
+VENDOR_BLOCK = VENDOR_MARKER + """
+if [ -z "${YINGLI_VENDOR_BUILT:-}" ]; then
+  export YINGLI_VENDOR_BUILT=1
+  command -v cmake >/dev/null || brew install cmake
+  command -v pkg-config >/dev/null || command -v pkgconf >/dev/null || brew install pkg-config
+  Scripts/build-apple-sherpa-onnx.sh
+  MPV_SLICES=ios Scripts/build-apple-mpv.sh
+fi
+"""
+
+
+def vendor_frameworks() -> list:
+    """The MPV and SherpaOnnx vendor links, and their builds hooked onto the libass step."""
+    done = []
+    for name in ("MPV", "SherpaOnnx"):
+        link = ROOT / "Vendor" / name / f"{name}.xcframework"
+        if link.is_symlink() or link.exists():
+            continue
+        link.parent.mkdir(parents=True, exist_ok=True)
+        link.symlink_to(f"../../build/{name}/{name}.xcframework")
+        done.append(f"{name} link")
+    path = ROOT / "Scripts/build-apple-libass.sh"
+    text = path.read_text(encoding="utf-8")
+    if VENDOR_MARKER not in text:
+        anchor = 'cd "$(dirname "$0")/.."\n'
+        if anchor not in text:
+            raise SystemExit("Scripts/build-apple-libass.sh: could not find the cd to the repo root")
+        path.write_text(text.replace(anchor, anchor + VENDOR_BLOCK, 1), encoding="utf-8")
+        done.append("vendor build steps")
+    return done
+
+
 if __name__ == "__main__":
     print(f"renamed {rename_interface_strings()} strings")
     print("widened the file importer" if accept_any_file() else "file importer already widened")
@@ -1529,4 +1573,6 @@ if __name__ == "__main__":
     print(f"Pro dead code removed ({', '.join(pro)})" if pro else "Pro dead code already removed")
     print("iOS bundle ID is com.yingli.player, widget com.yingli.player.widgets"
           if use_yingli_bundle_id() else "iOS bundle ID already com.yingli.player, widget already com.yingli.player.widgets")
+    vendor = vendor_frameworks()
+    print(f"Vendor frameworks wired ({', '.join(vendor)})" if vendor else "Vendor frameworks already wired")
 

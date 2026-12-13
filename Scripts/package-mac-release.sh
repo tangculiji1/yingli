@@ -49,6 +49,8 @@ if [ "$BUILD" = 1 ]; then
   Scripts/build-universal-hosts.sh
   Scripts/build-apple-ffmpeg.sh
   Scripts/build-apple-libass.sh
+  Scripts/build-apple-sherpa-onnx.sh
+  Scripts/build-apple-mpv.sh
   xcodegen generate >/dev/null
   # Settings › Trakt: the Trakt app's Client ID from the environment, else from ~/.config/yingxia/trakt.env
   # (TRAKT_CLIENT_ID=...). Without it the app has no Trakt.
@@ -61,6 +63,8 @@ fi
 
 # Early macOS 27.2 betas crash at launch on back-deployed Foundation symbols (TestFlight 51/52 on iOS).
 Scripts/check-weak-imports.sh "$APP_BUILT/Contents/MacOS/$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$APP_BUILT/Contents/Info.plist")"
+# A release opens private scripts (Docs/PRIVATE_SCRIPTS.md): Scripts/embed-script-keys.py found the keys.
+[ -s "$APP_BUILT/Contents/Resources/ScriptKeys.dat" ] || { echo "error: no private-script keys in the app (~/.config/yingxia/script-keys); see Docs/PRIVATE_SCRIPTS.md" >&2; exit 1; }
 WIDGETS_BUILT="$APP_BUILT/Contents/PlugIns/YingxiaWidgets.appex"
 test -d "$WIDGETS_BUILT" || { echo "missing the widget extension $WIDGETS_BUILT" >&2; exit 1; }
 Scripts/check-weak-imports.sh "$WIDGETS_BUILT/Contents/MacOS/YingxiaWidgets"

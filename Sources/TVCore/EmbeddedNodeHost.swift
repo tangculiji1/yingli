@@ -21,8 +21,8 @@ public actor EmbeddedNodeHost {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 150
         // Every call goes to the one loopback host. The default six connections per host would queue Global Search's
-        // wider Node lane (`GlobalSearch.nodeSearchWidth`) together with the page's own detail or play calls.
-        configuration.httpMaximumConnectionsPerHost = 16
+        // Node lane (`SearchWidths`, up to 30 wide) together with the page's own detail or play calls.
+        configuration.httpMaximumConnectionsPerHost = SearchWidths.maximum + 4
         configuration.connectionProxyDictionary = [:]
         return URLSession(configuration: configuration)
     }()
@@ -56,6 +56,8 @@ public actor EmbeddedNodeHost {
             // Saved Quark/UC/Baidu sign-ins, which bundles with a config center take as their own.
             "cloudAccounts": .string(CloudDriveAccounts.pluginFileURL.path),
             "proxy": Self.systemProxy(), "params": .object(params.mapValues(JSONValue.string)),
+            // The drive sign-ins this source's subscription may read through `ENV` (worker.mjs).
+            "drives": DriveAccess.call?.payload ?? .object([:]),
         ]
         let body = try JSONEncoder().encode(input)
         let kind = EmbeddedJarHost.kind(params)
@@ -66,6 +68,7 @@ public actor EmbeddedNodeHost {
         do {
             let answer = try await sendSource(body, to: control, operationID: operationID)
             envelope = try JSONDecoder().decode([String: JSONValue].self, from: answer)
+            DriveAccess.call?.absorb(envelope)
         } catch {
             if error is CancellationError || (error as? URLError)?.code == .cancelled { throw CancellationError() }
             Diagnostics.shared.record(.error, "jar.request", "source=\(site.key) node \(kind) failed duration=\(started.duration(to: .now)) error=\(error.localizedDescription)")

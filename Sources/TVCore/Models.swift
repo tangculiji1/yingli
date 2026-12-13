@@ -242,6 +242,9 @@ public struct Site: Identifiable, Codable, Hashable, Sendable {
         }
         let path = api.lowercased()
         if path.hasSuffix(".js") || path.contains(".js?") { return .javascript }
+        // Yingxia private scripts (PrivateScript).
+        if path.hasSuffix(".yxjs") || path.contains(".yxjs?") { return .javascript }
+        if path.hasSuffix(".yxpy") || path.contains(".yxpy?") { return .python }
         if path.contains(".py") || (api.hasPrefix("py_") && raw["ext"]?.string?.lowercased().contains(".py") == true) { return .python }
         return detectedRuntime ?? .jar
     }
@@ -467,7 +470,10 @@ public struct Channel: Identifiable, Codable, Hashable, Sendable {
             return line
         }
     }
-    public var displayGroup: String { group.isEmpty ? L10n.text("Ungrouped") : group }
+    /// The channel's name and group as shown, in the app's script (`ContentText`); playlists mostly
+    /// name their channels in Simplified. The stored name is what favorites and the guide match on.
+    public var displayName: String { ContentText.display(name) }
+    public var displayGroup: String { group.isEmpty ? L10n.text("Ungrouped") : ContentText.display(group) }
     public var id: String { group + "|" + name + "|" + url.absoluteString }
     public init(name: String, group: String = "", url: URL, logo: URL? = nil, headers: [String: String] = [:], skipScope: String? = nil,
                 historyContext: PlaybackHistoryContext? = nil, resumePosition: Double? = nil, subtitles: [ExternalSubtitle] = [],
