@@ -1497,6 +1497,13 @@ fi
 def vendor_frameworks() -> list:
     """The MPV and SherpaOnnx vendor links, and their builds hooked onto the libass step."""
     done = []
+    # Snapshot pushes strip the executable bit, and the workflow only restores it
+    # for Scripts/*.sh. The .py build phases Xcode runs directly (the new
+    # embed-script-keys.py) need it too.
+    for script in sorted((ROOT / "Scripts").glob("*")):
+        if script.suffix in (".py", ".sh") and not script.stat().st_mode & 0o111:
+            script.chmod(0o755)
+            done.append(f"{script.name} executable")
     for name in ("MPV", "SherpaOnnx"):
         link = ROOT / "Vendor" / name / f"{name}.xcframework"
         if link.is_symlink() or link.exists():
