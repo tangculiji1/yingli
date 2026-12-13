@@ -91,7 +91,26 @@ extension View {
     /// A row of player buttons in one glass capsule, as a toolbar groups its items. A glass circle for each button
     /// read as a string of loose bubbles.
     func chromeGroup(inset: CGFloat = 0) -> some View {
-        padding(inset).playerSurface(.regular, in: Capsule()).environment(\.chromeGrouped, true)
+        padding(inset).modifier(ChromeGroupSurface()).environment(\.chromeGrouped, true)
+    }
+}
+
+/// The group's capsule. On iPhone and iPad the glass is drawn behind the buttons rather than around them: a menu
+/// opened from a button inside the glass grew out of the whole capsule and shrank back into it, which showed for a
+/// moment as a long white bar over the picture with the buttons gone (#4883, #5829). Behind them, each menu opens
+/// from and closes into its own button. Classic controls keep their shadow on the symbols themselves.
+private struct ChromeGroupSurface: ViewModifier {
+    @Environment(\.classicPlayerControls) private var classic
+    @ViewBuilder func body(content: Content) -> some View {
+        #if os(iOS)
+        if classic {
+            content.playerSurface(.regular, in: Capsule())
+        } else {
+            content.background { Capsule().fill(.clear).playerSurface(.regular, in: Capsule()) }
+        }
+        #else
+        content.playerSurface(.regular, in: Capsule())
+        #endif
     }
 }
 #endif
@@ -1411,7 +1430,14 @@ private actor PosterLoader {
     private nonisolated(unsafe) let cache = NSCache<NSString, PosterBitmap>()
     private var pending: [String: Task<PosterBitmap, Error>] = [:]
     private var revision = MediaCache.shared.revision
-    init() { cache.countLimit = 96; cache.totalCostLimit = 48 * 1024 * 1024 }
+    init() {
+        cache.countLimit = 96; cache.totalCostLimit = 48 * 1024 * 1024
+        #if DEBUG
+        // `-qaPosterCacheLimit <n>`: a small memory cache, so covers leave it while their cards are still on screen (#6213).
+        let limit = UserDefaults.standard.integer(forKey: "qaPosterCacheLimit")
+        if limit > 0 { cache.countLimit = limit }
+        #endif
+    }
 
     /// The longest side posters are decoded at. A view drawn larger asks for more (`PosterImage.pixels`): music's
     /// Now Playing cover is 1000 pixels and more on a phone, and soft at 720 (#3184).
@@ -1474,6 +1500,9 @@ private actor PosterLoader {
                 guard let own = await MusicOwnArtwork.data(for: resource.url, side: Int(pixels)) else { throw URLError(.fileDoesNotExist) }
                 data = own
             }
+            // A JavaScript source's own proxy address (`getProxy()`): its script fetches the picture, and decrypts an
+            // encrypted site's, only now that it is shown; cached on disk like any other cover after (SpiderProxy).
+            else if let answered = try await SpiderProxy.data(for: resource.url) { data = answered }
             else {
                 // An Emby, Jellyfin or Plex poster gets its server's token here, as a header: never in the address.
                 let token = await MediaServerArtwork.headers(for: resource.url)
@@ -1535,18 +1564,35 @@ struct PosterImage: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     #endif
     private var resource: PosterResource? { url.map { PosterResource(url: $0, headers: headers) } }
+    /// The cover the loader held when the task ran, kept here without drawing the view again. The loader's memory
+    /// cache lets covers go (96 at most, and all of them when memory runs low or the app leaves the screen); a card
+    /// that only read its cover there showed the placeholder from its next redraw on, since its task doesn't run
+    /// again: Recent Plays and Discover rails lost covers after a detail page and back (#6213, #6233).
+    @State private var kept = Kept()
     /// The loaded image or, until it arrives, the one the loader already holds for this address (#857).
-    private var shown: PosterBitmap? { bitmap ?? resource.flatMap { PosterLoader.shared.cached($0, pixels: pixels, shape: shape) } }
+    private var shown: PosterBitmap? {
+        bitmap ?? kept.bitmap(for: request) ?? resource.flatMap { PosterLoader.shared.cached($0, pixels: pixels, shape: shape) }
+    }
     private struct Request: Hashable { let resource: PosterResource?, pixels: Int, shape: CGFloat? }
+    private var request: Request { Request(resource: resource, pixels: pixels, shape: shape) }
+    /// A reference the view holds on to; writing it redraws nothing.
+    private final class Kept {
+        private var request: Request?
+        private var bitmap: PosterBitmap?
+        func keep(_ bitmap: PosterBitmap, for request: Request) { self.request = request; self.bitmap = bitmap }
+        func bitmap(for request: Request) -> PosterBitmap? { self.request == request ? bitmap : nil }
+    }
     var body: some View {
         artwork(shown)
         .contentShape(.rect)
-        .task(id: Request(resource: resource, pixels: pixels, shape: shape)) {
+        .task(id: request) {
             // Only real changes: each write here evaluates the cover again, and a rail's cards all appear at once.
             if bitmap != nil { bitmap = nil }
             guard let resource else { return }
-            // The loader already holds it, and `shown` drew it in the first frame: nothing to load or to set.
+            // The loader already holds it, and `shown` drew it in the first frame: nothing to load or to set, only a
+            // reference to keep, as the loader may let it go.
             if let cached = PosterLoader.shared.cached(resource, pixels: pixels, shape: shape) {
+                kept.keep(cached, for: request)
                 if let aspect, aspect.wrappedValue != cached.aspect { aspect.wrappedValue = cached.aspect }
                 return
             }
@@ -1679,12 +1725,12 @@ struct PosterCard: View {
         self.badges = badges; self.shape = shape; self.measured = measured
     }
     init(video: Video, shape: Double = CoverShape.poster, measured: ((Double) -> Void)? = nil) {
-        name = video.name; poster = video.poster; headers = video.posterHeaders; remarks = video.remarks
+        name = video.displayName; poster = video.poster; headers = video.posterHeaders; remarks = video.displayRemarks
         self.shape = shape; self.measured = measured
     }
     init(recommendation: Recommendation, shape: Double = CoverShape.poster, measured: ((Double) -> Void)? = nil) {
-        name = recommendation.name; poster = recommendation.poster?.url
-        headers = recommendation.poster?.headers ?? [:]; remarks = recommendation.remarks
+        name = ContentText.display(recommendation.name); poster = recommendation.poster?.url
+        headers = recommendation.poster?.headers ?? [:]; remarks = ContentText.display(recommendation.remarks)
         self.shape = shape; self.measured = measured
     }
     /// The title heights of the grid's rows, when the grid levels them (`levelsPosterTitles`), and this card's row.

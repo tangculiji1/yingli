@@ -120,6 +120,9 @@ struct SearchPoster: Identifiable, Sendable {
 
 struct GlobalSearchView: View {
     @Environment(Store.self) private var store
+    /// The sections the phone's tab bar leaves to More (`RootView`): when Search itself is one of them, this
+    /// page is pushed onto More's stack and the stack's own back button returns (#5877).
+    @Environment(\.sectionsInMore) private var sectionsInMore
     @FocusState private var inputFocused: Bool
     @State private var showFailures = false
     /// `SearchSourcesEditor`: which sources searches ask (#1552).
@@ -353,7 +356,9 @@ struct GlobalSearchView: View {
             // the Mac. Only Return or the keyboard's Search key searches; clearing the field goes back to the recent searches.
             .catalogSearchable(text: $model.draft, prompt: L10n.text("Search videos"))
             #if os(macOS)
-            .searchBackButton(!model.keyword.isEmpty) { model.draft = ""; model.reset() }
+            .searchBackButton(!model.keyword.isEmpty || swipeBackTo != nil) {
+                if let back = swipeBackTo { store.section = back } else { model.draft = ""; model.reset() }
+            }
             #endif
             .searchFieldFocused($inputFocused)
             .onSearchSubmit { if let config = store.subscription { submit(config) } }
@@ -370,11 +375,12 @@ struct GlobalSearchView: View {
                 #if os(macOS)
                 if model.keyword.isEmpty { inputFocused = true }
                 #endif
-                #if os(iOS)
                 // Pushed in More (no Global Search tab), the stack's own back button returns: a second one beside it,
-                // back to More itself, only repeated it (#3845).
-                swipeBackTo = store.section == .more ? nil : store.sectionBeforeSearch
-                #endif
+                // back to More itself, only repeated it (#3845). Opened from a page inside More, the section is
+                // appended to More's stack without `store.section` becoming `.more` (`RootView`), so the guard
+                // above would miss it: Search being in More's sections is the same case (#5877). Also on the Mac,
+                // so its back button can return to where the search came from (#5849).
+                swipeBackTo = (store.section == .more || sectionsInMore.contains(.search)) ? nil : store.sectionBeforeSearch
                 if let config = store.subscription { model.resumeSuspended(config: config) }
             }
             .onDisappear { endVisible = false; model.suspend() }
@@ -602,11 +608,11 @@ struct GlobalSearchView: View {
                     HStack(alignment: .center, spacing: 16) {
                         searchSummary
                         Spacer(minLength: 16)
-                        searchActions(config)
+                        searchActions(config, trailing: true)
                     }
                     VStack(alignment: .leading, spacing: 12) {
                         searchSummary
-                        searchActions(config)
+                        searchActions(config, trailing: false)
                     }
                 }
                 #if os(tvOS)
@@ -643,15 +649,20 @@ struct GlobalSearchView: View {
                 if bySource, chipItems.count > 1 {
                     #if os(tvOS)
                     ChipRow {
-                        HStack(spacing: 8) {
+                        // One chip per source still being asked: with several hundred sources a plain stack built every chip
+                        // each time sources answered (#6235), so only the ones on screen are. The remote moving along the
+                        // row scrolls it, and the next chips are built as they come into view. A lazy stack takes all the
+                        // height offered, so it keeps the chips' own.
+                        LazyHStack(spacing: 8) {
                             ForEach(chipItems) { item in
-                                Chip(title: item.count.map { "\(item.name) · \($0)" } ?? item.name, selected: (model.selectedSource ?? "") == item.id,
+                                Chip(title: item.count.map { "\(ContentText.display(item.name)) · \($0)" } ?? ContentText.display(item.name), selected: (model.selectedSource ?? "") == item.id,
                                      mark: item.id == Bilibili.siteKey, dot: item.dot) {
                                     model.select(item.id.isEmpty ? nil : item.id)
                                 }
                                 .focused($focusedChip, equals: item.id)
                             }
                         }
+                        .fixedSize(horizontal: false, vertical: true)
                     }
                     // The chips sit at the left, under the field and the summary row's far end: as a section, Down
                     // from anywhere above lands on them (#481).
@@ -709,8 +720,32 @@ struct GlobalSearchView: View {
 
     /// Always one row. Stacking them here let the summary keep them beside it on a phone, as a lopsided
     /// column; too narrow a row now moves the whole row under the summary instead.
-    private func searchActions(_ config: Subscription) -> some View {
-        HStack(spacing: 8) { searchActionButtons(config) }.fixedSize()
+    ///
+    /// The steady buttons come first, then the ones a search turns on and off. Right-aligned beside the summary on the
+    /// Mac and iPad, the steady ones go last instead and keep the row's trailing edge, so a search that starts or stops
+    /// doesn't slide them sideways under the pointer (#5735). iPhone and Apple TV keep the steady ones first.
+    private func searchActions(_ config: Subscription, trailing: Bool) -> some View {
+        HStack(spacing: 8) {
+            if trailing && Self.steadyActionsLast {
+                searchMomentaryActions(config)
+                searchSteadyActions(config)
+            } else {
+                searchSteadyActions(config)
+                searchMomentaryActions(config)
+            }
+        }
+        .fixedSize()
+    }
+
+    /// Where a pointer clicks the row (#5735): the Mac and iPad.
+    private static var steadyActionsLast: Bool {
+        #if os(macOS)
+        true
+        #elseif os(iOS)
+        UIDevice.current.userInterfaceIdiom == .pad
+        #else
+        false
+        #endif
     }
 
     /// ✨ AI Sort, one toggle: tap to have the model order the cards, tap again for the sources' own order. Its
@@ -792,63 +827,9 @@ struct GlobalSearchView: View {
         #endif
     }
 
-    @ViewBuilder private func searchActionButtons(_ config: Subscription) -> some View {
-        #if !os(tvOS)
-        // View Options, as in Files and Photos: grid or list, and one card per work or each source's own results.
-        // The symbol shows the layout in use.
-        let viewTitle = L10n.text("View Options")
-        Menu {
-            Picker(selection: Binding(get: { showsList }, set: { list in withAnimation(.smooth(duration: 0.35)) { showsList = list } })) {
-                Label(L10n.text("Show as Grid"), systemImage: "square.grid.2x2").tag(false)
-                Label(L10n.text("Show as List"), systemImage: "list.bullet").tag(true)
-            } label: { EmptyView() }
-            .pickerStyle(.inline)
-            Picker(selection: Binding(get: { bySource }, set: showBySource)) {
-                Label(L10n.text("By Title"), systemImage: "square.stack").tag(false)
-                Label(L10n.text("By Source"), systemImage: "server.rack").tag(true)
-            } label: { EmptyView() }
-            .pickerStyle(.inline)
-            Divider()
-            Button { editingSearchSources = true } label: { Label(L10n.text("Sources to Search"), systemImage: "checklist") }
-                .accessibilityIdentifier("search.sources.open")
-        } label: {
-            HStack(spacing: 4) {
-                Image(systemName: showsList ? "list.bullet" : "square.grid.2x2")
-                    .font(.footnote.weight(.semibold))
-                    .contentTransition(.symbolEffect(.replace))
-                Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold)).foregroundStyle(.secondary)
-            }
-            .frame(minWidth: 16)
-        }
-        .menuStyle(.button).menuIndicator(.hidden)
-        .searchAction()
-        .fixedSize()
-        .accessibilityLabel(viewTitle).help(viewTitle)
-        .accessibilityIdentifier("search.layout")
-        #else
-        // The TV has no list layout: its view choice is this one toggle.
-        Button { showBySource(!bySource) } label: { searchActionLabel(L10n.text("By Source"), symbol: "square.stack") }
-            .searchAction(selected: bySource)
-            .accessibilityAddTraits(bySource ? .isSelected : [])
-        Button { editingSearchSources = true } label: { searchActionLabel(L10n.text("Sources to Search"), symbol: "checklist") }
-            .searchAction(selected: store.searchSources.isLimited)
-        #endif
-        // #3307: a chosen chip usually only filters the results while every source is asked anyway. This makes
-        // the choice the whole search — a page of a few hundred answers in the time of one. Searching again at
-        // once applies it; the restriction persists, and every source comes back with one tap of the button.
-        // #3400: a funnel that was disabled until a chip was picked looked broken and gave no hint how to filter.
-        // Make it a menu that picks the source itself: choose one to ask only that source, or All Sources to ask
-        // everyone again. The chip strip stays as the quick filter over the results already on the page.
-        // Its own view, redrawn only when its list or its tick changes (#3759, #3570).
-        SearchScopeMenu(sources: sourceItems.filter { !$0.id.isEmpty }.map { .init(id: $0.id, name: $0.name) },
-                        chosen: restrictsToSource ? model.selectedSource : nil) { id in
-            model.select(id)
-            restrictsToSource = id != nil
-            // A running search of the same words went on asking every source: the choice only filtered it.
-            if model.busy { model.stop() }
-            submit(config)
-        }
-        .equatable()
+    /// The buttons that come and go while a search runs: Stop while it runs, Continue when it stopped short, AI Sort
+    /// once answers are in, and the count of sources that didn't answer.
+    @ViewBuilder private func searchMomentaryActions(_ config: Subscription) -> some View {
         if model.busy {
             Button { model.stop() } label: { searchActionLabel(L10n.text("Stop"), symbol: "stop.fill") }.searchAction()
             let title = L10n.text(showsActivity ? "Hide Details" : "Show Details")
@@ -877,6 +858,74 @@ struct GlobalSearchView: View {
             }.searchAction()
         }
     }
+
+    /// The buttons a search always shows: which sources it asks and how the results are drawn — on the TV, its two
+    /// toggles instead of the view options.
+    @ViewBuilder private func searchSteadyActions(_ config: Subscription) -> some View {
+        #if !os(tvOS)
+        viewOptions
+        #else
+        // The TV has no list layout: its view choice is this one toggle.
+        Button { showBySource(!bySource) } label: { searchActionLabel(L10n.text("By Source"), symbol: "square.stack") }
+            .searchAction(selected: bySource)
+            .accessibilityAddTraits(bySource ? .isSelected : [])
+        Button { editingSearchSources = true } label: { searchActionLabel(L10n.text("Sources to Search"), symbol: "checklist") }
+            .searchAction(selected: store.searchSources.isLimited)
+        #endif
+        // #3307: a chosen chip usually only filters the results while every source is asked anyway. This makes
+        // the choice the whole search — a page of a few hundred answers in the time of one. Searching again at
+        // once applies it; the restriction persists, and every source comes back with one tap of the button.
+        // #3400: a funnel that was disabled until a chip was picked looked broken and gave no hint how to filter.
+        // Make it a menu that picks the source itself: choose one to ask only that source, or All Sources to ask
+        // everyone again. The chip strip stays as the quick filter over the results already on the page.
+        // Its own view, redrawn only when its list or its tick changes (#3759, #3570).
+        SearchScopeMenu(sources: sourceItems.filter { !$0.id.isEmpty }.map { .init(id: $0.id, name: $0.name) },
+                        chosen: restrictsToSource ? model.selectedSource : nil) { id in
+            model.select(id)
+            restrictsToSource = id != nil
+            // A running search of the same words went on asking every source: the choice only filtered it.
+            if model.busy { model.stop() }
+            submit(config)
+        }
+        .equatable()
+    }
+
+    #if !os(tvOS)
+    /// View Options, as in Files and Photos: grid or list, and one card per work or each source's own results.
+    /// The symbol shows the layout in use.
+    private var viewOptions: some View {
+        let viewTitle = L10n.text("View Options")
+        return Menu {
+            Picker(selection: Binding(get: { showsList }, set: { list in withAnimation(.smooth(duration: 0.35)) { showsList = list } })) {
+                Label(L10n.text("Show as Grid"), systemImage: "square.grid.2x2").tag(false)
+                Label(L10n.text("Show as List"), systemImage: "list.bullet").tag(true)
+            } label: { EmptyView() }
+            .pickerStyle(.inline)
+            Picker(selection: Binding(get: { bySource }, set: showBySource)) {
+                Label(L10n.text("By Title"), systemImage: "square.stack").tag(false)
+                Label(L10n.text("By Source"), systemImage: "server.rack").tag(true)
+            } label: { EmptyView() }
+            .pickerStyle(.inline)
+            Divider()
+            Button { editingSearchSources = true } label: { Label(L10n.text("Sources to Search"), systemImage: "checklist") }
+                .accessibilityIdentifier("search.sources.open")
+            SearchWidthMenu()
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: showsList ? "list.bullet" : "square.grid.2x2")
+                    .font(.footnote.weight(.semibold))
+                    .contentTransition(.symbolEffect(.replace))
+                Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold)).foregroundStyle(.secondary)
+            }
+            .frame(minWidth: 16)
+        }
+        .menuStyle(.button).menuIndicator(.hidden)
+        .searchAction()
+        .fixedSize()
+        .accessibilityLabel(viewTitle).help(viewTitle)
+        .accessibilityIdentifier("search.layout")
+    }
+    #endif
 
     @ViewBuilder private func resultLinks(_ cards: [SearchCard], _ config: Subscription) -> some View {
         ForEach(cards) { card in
@@ -1803,7 +1852,7 @@ struct RecommendationsView: View {
                 // chip above is not there, and the source's category stays, so its content is still reachable.
                 ForEach(store.pinnedTabs.arrange(model.categories.filter { !($0.isRecommendations && !model.items.isEmpty) }, scope: pinScope, id: \.id)) { item in
                     let pinned = store.pinnedTabs.contains(scope: pinScope, id: item.id)
-                    Chip(title: item.name, selected: category == item.id, symbol: pinned ? "pin.fill" : nil) {
+                    Chip(title: ContentText.display(item.name), selected: category == item.id, symbol: pinned ? "pin.fill" : nil) {
                         category = item.id; categoryFilters = CategoryFilter.initialChoices(item.filters)
                     }
                     .id(item.id)
@@ -1918,17 +1967,61 @@ struct SourceStrip: View {
 
     var body: some View {
         ScrollStrip(scrollTo: selection, leftLabel: "Scroll sources left", rightLabel: "Scroll sources right") {
-            HStack(spacing: 6) {
-                ForEach(items) { item in
-                    let chip = StripChip(item: item, selected: item.id == selection, select: select, actions: actions)
-                    Group {
-                        if skipsUnchangedChips { chip.equatable() } else { chip }
-                    }
-                    .id(item.id)
+            Group {
+                // Global Search's row holds a chip for every source still being asked: with several hundred sources a
+                // plain stack built and laid out all of them each time sources answered, which kept the main thread busy
+                // for most of a search and froze the app on a phone (#6235). Lazily, only the chips on screen are built.
+                // A lazy stack takes all the height offered, so it keeps the chips' own height as the plain one does.
+                if skipsUnchangedChips {
+                    LazyHStack(spacing: 6) { chips }
+                        .fixedSize(horizontal: false, vertical: true)
+                        #if os(macOS)
+                        // The Mac's arrows scroll by the row's width, which a lazy stack only estimates from the chips it
+                        // has built: scrolled back from the far end, it lost its place and both arrows turned off midway.
+                        // The chips' labels alone, laid out unseen, give the row its exact width.
+                        .frame(width: rowWidth, alignment: .leading)
+                        #endif
+                } else {
+                    HStack(spacing: 6) { chips }
                 }
             }
             .padding(.vertical, 4)
             .scrollTargetLayout()
+        }
+        #if os(macOS)
+        // Outside the scroll view, which would otherwise look through all the labels for its position and edges too.
+        .background(alignment: .leading) { if skipsUnchangedChips { widthProbe } }
+        #endif
+    }
+
+    #if os(macOS)
+    /// The lazy row's width: its chips' labels side by side, as wide as the plain row of chips.
+    @State private var rowWidth: CGFloat?
+
+    private var widthProbe: some View {
+        HStack(spacing: 6) {
+            ForEach(items) { item in
+                // Each at its own size, so the stack asks it for that alone and its text is measured once, not
+                // again for every size a stack tries each time a source answers.
+                SourceChipLabel(name: item.name, count: item.count, dot: item.dot, pinned: item.pinned, selected: item.id == selection)
+                    .equatable()
+                    .fixedSize()
+            }
+        }
+        .fixedSize()
+        .hidden()
+        .accessibilityHidden(true)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { rowWidth = $0 }
+    }
+    #endif
+
+    private var chips: some View {
+        ForEach(items) { item in
+            let chip = StripChip(item: item, selected: item.id == selection, select: select, actions: actions)
+            Group {
+                if skipsUnchangedChips { chip.equatable() } else { chip }
+            }
+            .id(item.id)
         }
     }
 }
@@ -2178,16 +2271,7 @@ private struct SourceChip: View {
         let label = SourceLabel(name)
         // The chip under the pointer receives the mouse-up that ends a drag.
         Button { if drag?.active != true { action() } } label: {
-            HStack(spacing: 6) {
-                if pinned { Image(systemName: "pin.fill").font(.system(size: 10)) }
-                if name == CloudSources.site(where: \.isBilibili)?.name { BilibiliGlyph(size: 15).foregroundStyle(selected ? Brand.onAccent : BilibiliMark.blue) } else if let symbol = label.symbol { Text(symbol) }
-                Text(label.title).lineLimit(1)
-                if let count { Text("\(count)").monospacedDigit().opacity(0.55) }
-                if let dot { Image(systemName: "circle.fill").font(.system(size: 7)).foregroundStyle(dot) }
-            }
-            .font(.system(size: 13, weight: selected ? .semibold : .medium))
-            .foregroundStyle(selected ? Brand.onAccent : Color.primary.opacity(0.82))
-            .padding(.horizontal, 12)
+            SourceChipLabel(name: name, count: count, dot: dot, pinned: pinned, selected: selected)
             .frame(height: SourceStrip.controlSize)
             .glassOrFill(glass ? (selected ? GlassStyle.regular.tint(Brand.accent).interactive() : .regular.interactive()) : nil, fill, in: Capsule())
             .contentShape(Capsule())
@@ -2204,6 +2288,29 @@ private struct SourceChip: View {
     private var fill: Color {
         if selected { return Brand.accent }
         return Color.primary.opacity(hovering ? 0.12 : 0.06)
+    }
+}
+
+/// What a `SourceChip` shows inside its capsule; on the Mac a lazy `SourceStrip` also lays these out unseen for its width.
+private struct SourceChipLabel: View, Equatable {
+    let name: String
+    let count: Int?
+    let dot: Color?
+    let pinned: Bool
+    let selected: Bool
+
+    var body: some View {
+        let label = SourceLabel(name)
+        HStack(spacing: 6) {
+            if pinned { Image(systemName: "pin.fill").font(.system(size: 10)) }
+            if name == CloudSources.site(where: \.isBilibili)?.name { BilibiliGlyph(size: 15).foregroundStyle(selected ? Brand.onAccent : BilibiliMark.blue) } else if let symbol = label.symbol { Text(symbol) }
+            Text(label.title).lineLimit(1)
+            if let count { Text("\(count)").monospacedDigit().opacity(0.55) }
+            if let dot { Image(systemName: "circle.fill").font(.system(size: 7)).foregroundStyle(dot) }
+        }
+        .font(.system(size: 13, weight: selected ? .semibold : .medium))
+        .foregroundStyle(selected ? Brand.onAccent : Color.primary.opacity(0.82))
+        .padding(.horizontal, 12)
     }
 }
 
